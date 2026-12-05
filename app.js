@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.14.1';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -554,13 +554,14 @@ function apriCategorie() {
   const nomi = [...new Set(righe.map(c => c.categoria))].sort((a,b) => a.localeCompare(b, 'it'));
   sheet(`<div class="wz-top"><button class="icon-btn" id="cat-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><h2 class="wz-h" style="margin:0">Categorie</h2><span style="width:40px"></span></div>
     <div class="seg" id="cat-tipo">${[['spesa','Spese'],['entrata','Entrate']].map(([k,l]) => `<button data-t="${k}" class="${catTipo===k?'on':''}">${l}</button>`).join('')}</div>
-    <button class="btn sec" id="cat-new" style="margin:12px 0">${svgIcon('add',20)} Nuova categoria</button>
+    ${catSupportate() ? `<button class="btn sec" id="cat-new" style="margin:12px 0">${svgIcon('add',20)} Nuova categoria</button>`
+      : `<div class="hint" style="margin:12px 0">${svgIcon('lock',18)}<span>Per creare o modificare le categorie serve il backend del foglio versione 1.2 (ora: ${esc(S.backend || 'sconosciuta')}). Aggiorna Code.gs in Apps Script e ridistribuisci con "Nuova versione", poi riapri l'app.</span></div>`}
     <div class="card list">${nomi.map(n => { const [ic, col] = catDef(n), subs = righe.filter(c => c.categoria === n).map(c => String(c.sottocategoria || '')).filter(Boolean);
       return `<button class="set-row" data-cat="${esc(n)}"><span style="display:flex;gap:12px;align-items:center;min-width:0">${bolla(ic, col, 34)}<span style="min-width:0"><b>${esc(n)}</b>${P.cat(n) ? ` <span class="muted">${svgIcon('lock',14)}</span>` : ''}<br><span class="muted small">${subs.length ? esc(subs.join(', ')) : 'nessuna sottocategoria'}</span></span></span>${svgIcon('chevron_right',20)}</button>`; }).join('')}</div>
-    ${catSupportate() ? '' : '<p class="muted small" style="margin:10px 4px">Per modificare le categorie serve il backend del foglio versione 1.2: finché non lo aggiorni puoi solo guardarle.</p>'}`);
+`);
   $('#cat-back').onclick = apriImpostazioni;
   document.querySelectorAll('#cat-tipo button').forEach(b => b.onclick = () => { catTipo = b.dataset.t; apriCategorie(); });
-  $('#cat-new').onclick = () => catForm({ nuova:true });
+  const cn = $('#cat-new'); if (cn) cn.onclick = () => catForm({ nuova:true });
   document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => apriCategoria(b.dataset.cat));
 }
 const catSupportate = () => Array.isArray(S.operazioni) && S.backend >= '1.2';
@@ -590,7 +591,7 @@ function catForm(o) {
   const titolo = o.nuova ? (o.categoria ? 'Nuova sottocategoria' : 'Nuova categoria') : 'Sottocategoria';
   sheet(`<div class="wz-top"><button class="icon-btn" id="cat-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><span></span><span style="width:40px"></span></div>
     <h2 class="wz-h">${titolo}</h2>
-    ${o.nuova && !o.categoria ? `<label>Nome della categoria</label><input id="c-cat" maxlength="60" autocomplete="off">` : `<p class="muted small" style="margin:-6px 2px 10px">in ${esc(o.categoria)}</p>`}
+    ${o.nuova && !o.categoria ? `<label>Nome della categoria</label><input id="c-cat" maxlength="60" autocomplete="off" ${ok ? '' : 'disabled'}>` : `<p class="muted small" style="margin:-6px 2px 10px">in ${esc(o.categoria)}</p>`}
     <label>Sottocategoria${o.nuova && !o.categoria ? ' (facoltativa)' : ''}</label><input id="c-sub" maxlength="60" autocomplete="off" value="${esc(o.sottocategoria || '')}" ${bloccata || !ok ? 'disabled' : ''}>
     ${bloccata ? '<p class="muted small" style="margin:6px 2px 0">Nome bloccato: le regole dell\'app la riconoscono così.</p>' : ''}
     ${catTipo === 'spesa' ? `<label>Natura</label><div class="seg" id="c-nat">${[['variabile','Variabile'],['fissa','Fissa']].map(([k,l]) => `<button data-n="${k}" class="${nat===k?'on':''}">${l}</button>`).join('')}</div>
@@ -1275,6 +1276,7 @@ function apriImpostazioni() {
     <div class="card list">
       <div class="set-row"><span>Versione</span><span class="muted">${APP_VERSION}</span></div>
       <div class="set-row"><span>Collegamento</span><span class="muted">${cfg ? 'configurato' : 'non configurato'}</span></div>
+      <div class="set-row"><span>Backend del foglio</span><span class="muted">${esc(S.backend || '—')}</span></div>
       <div class="set-row"><span>Memoria permanente<br><span class="muted small">Se è "no", Chrome può cancellare i dati dell'app</span></span><span class="muted" id="set-persist">…</span></div>
       <button class="set-row" id="set-sync" ><span>Ricarica i dati dal foglio</span>${svgIcon('sync',20)}</button>
     </div>
