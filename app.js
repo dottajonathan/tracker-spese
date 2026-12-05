@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.11.1';
+const APP_VERSION = '1.11.2';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -385,7 +385,9 @@ const RICORRENTI = [
   { id:'msf',       g:4,  tipo:'spesa', importo:10,     conto:'MPS', categoria:'Beneficenza', sottocategoria:'', nota:'MSF', dal:'2026-12' },
   { id:'tim',       g:6,  tipo:'spesa', importo:50.99,  conto:'MPS', categoria:'Utenze', sottocategoria:'Internet', nota:'TIM', dal:'2026-12' },
   { id:'nen-gas',   g:10, tipo:'spesa', importo:196.94, conto:'MPS', categoria:'Utenze', sottocategoria:'Gas', nota:'NeN', dal:'2026-12' },
-  { id:'nen-luce',  g:10, tipo:'spesa', importo:87.03,  conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2026-12' },
+  { id:'nen-luce',  g:10, tipo:'spesa', importo:87.03,  conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2026-12', al:'2026-12' },
+  // nuova rata luce NeN da gennaio 2027: comunicata tra 131 e 144 € (24/11/2026), conferma a dicembre. Importo prudente: correggere alla conferma
+  { id:'nen-luce-2027', g:10, tipo:'spesa', importo:144, conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2027-01' },
   { id:'very',      g:10, tipo:'spesa', importo:5.99,   conto:'MPS', categoria:'Utenze', sottocategoria:'Mobile', nota:'Very Mobile', dal:'2026-12' },
   { id:'agos',      g:16, tipo:'spesa', importo:271.22, conto:'MPS', categoria:'Finanziamenti / Debiti', sottocategoria:'', nota:'Agos', dal:'2026-12' },
   { id:'allianz-casa', g:23, tipo:'spesa', importo:38.85, conto:'MPS', categoria:'Polizze', sottocategoria:'', nota:'Allianz Casa e Patrimonio', dal:'2026-12' },
@@ -420,14 +422,19 @@ const tagsDi = m => String(m.tag||'').split(',').map(t => t.trim()).filter(Boole
 const tagVisibili = t => String(t||'').split(',').map(x => x.trim()).filter(x => x && x !== 'allinea' && !x.startsWith('ric:') && !x.startsWith('rimb:') && !x.startsWith('reint:')).join(', ');
 const ultimoGiorno = (y, m) => new Date(y, m, 0).getDate();
 function scadenza(r, mk) { const [y, m] = mk.split('-').map(Number); return `${mk}-${pad(Math.min(r.g, ultimoGiorno(y, m)))}`; }
-// confermato = c'è il movimento col tag, oppure uno registrato a mano nello stesso mese con stesso conto,
-// stessa categoria/destinazione e importo entro ±15% (evita di riproporre ciò che è già stato segnato senza la card)
+// confermato = c'è il movimento col tag, oppure uno registrato a mano entro ±7 giorni dalla scadenza (non nel mese di calendario:
+// la rata del 31/10 addebitata il 2/11 non deve nascondere quella del 30/11), con stesso conto, stessa categoria/destinazione
+// e importo entro ±15%. Per finanziamenti e polizze la nota deve anche contenere la prima parola della voce, ma da sola non basta
+// più (v1.11.2: una sola Allianz registrata a mano nascondeva le altre due).
+const FINESTRA_RIC = 7;
+const giorniTra = (a, b) => Math.round((Date.UTC(...b.split('-').map((x,i) => i===1 ? x-1 : +x)) - Date.UTC(...a.split('-').map((x,i) => i===1 ? x-1 : +x))) / 864e5);
 function confermato(r, mk) {
-  const t = `ric:${r.id}:${mk}`;
-  return tuttiMov().some(m => tagsDi(m).includes(t) || (!tagsDi(m).some(x => x.startsWith('ric:')) && m.data.slice(0,7) === mk && m.tipo === r.tipo && m.conto === r.conto
+  const t = `ric:${r.id}:${mk}`, sc = scadenza(r, mk);
+  return tuttiMov().some(m => tagsDi(m).includes(t) || (!tagsDi(m).some(x => x.startsWith('ric:')) && m.tipo === r.tipo && m.conto === r.conto
+    && Math.abs(giorniTra(m.data.slice(0,10), sc)) <= FINESTRA_RIC
     && (r.tipo === 'trasferimento' ? m.conto_dest === r.conto_dest : m.categoria === r.categoria && (!r.sottocategoria || m.sottocategoria === r.sottocategoria)
         && (r.categoria !== 'Finanziamenti / Debiti' && r.categoria !== 'Polizze' || normNota(m.nota).includes(normNota(r.nota).split(' ')[0])))
-    && (Math.abs(+m.importo - r.importo) <= r.importo * 0.15 || (r.nota && normNota(m.nota).includes(normNota(r.nota).split(' ')[0])))));
+    && Math.abs(+m.importo - r.importo) <= r.importo * 0.15));
 }
 // voci da confermare: scadute nel mese corrente o precedente (dal mese 'dal'), e in arrivo nei prossimi 5 giorni
 function vociRicorrenti() {
