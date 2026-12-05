@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -128,6 +128,15 @@ function saldi(fino) {
   return out;
 }
 const affidabileDa = () => (S.config.find(c => c.chiave === 'storico_affidabile_da') || {}).valore || '2026-08-01';
+// Parametri del report letti dal foglio Config (chiave, valore): li aggiorna Claude nello Sheet, senza rilasciare l'app.
+// Se una chiave manca o non è valida vale il valore scritto qui (v1.16).
+const cfgVal = k => { const r = (S.config || []).find(c => c.chiave === k); return r && String(r.valore).trim() !== '' ? r.valore : null; };
+function parNum(k, def) {
+  const v = cfgVal(k); if (v === null) return def;
+  const t = String(v).trim(), n = typeof v === 'number' ? v : parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
+  return isFinite(n) ? n : def;
+}
+function parJson(k, def) { const v = cfgVal(k); if (v === null) return def; try { return JSON.parse(v); } catch { return def; } }
 function mesiDisponibili() {
   const set = new Set(tuttiMov().map(m => meseKey(m.data)));
   return [...set].sort().reverse();
@@ -408,12 +417,14 @@ const RICORRENTI = [
 ];
 // Vita quotidiana divisa (28/11/2026): ordini di spesa online a parte (300 €/mese contabile), il resto 400 €/ciclo ≈ 92 €/settimana.
 // La regola del recupero conta solo dalla settimana del 23/11, la prima con la divisione.
-const VITA = { dal:'2026-11-23', budget:92, conto:'Revolut Cointestato', escludiCat:['Conto personale','Risparmio e Investimenti'] };
-const ONLINE = { budget:300, giornoInizio:15 };
+const VITA = { dal:'2026-11-23', conto:'Revolut Cointestato', escludiCat:['Conto personale','Risparmio e Investimenti'] };
+const ONLINE = { giornoInizio:15 };
+Object.defineProperty(VITA, 'budget', { get: () => parNum('budget_vita_settimana', 92) });   // report 6.2
+Object.defineProperty(ONLINE, 'budget', { get: () => parNum('budget_spesa_online', 300) });  // report 6.2
 const isOrdineOnline = m => m.tipo === 'spesa' && m.categoria === 'Spesa' && (m.sottocategoria === 'Spesa online' || /esselunga\s*online/i.test(m.nota || ''));
 // intervallo del controllo del 22 su MPS (decisione 38, aggiornata il 26/11/2026: Iliad 7,99 → TIM 4,99)
 // report 5.2 (05/12/2026): con luce NeN 144 €; se la rata confermata è 131 € diventa [1751, 1801] (azione 43)
-const intervallo22 = mk => mk < '2026-12' ? [1664, 1714] : [1764, 1814];
+const intervallo22 = mk => mk < '2026-12' ? [1664, 1714] : [parNum('controllo22_min', 1764), parNum('controllo22_max', 1814)];
 
 const LS_SKIP = 'ts_skip';
 const getSkip = () => { try { return new Set(JSON.parse(localStorage.getItem(LS_SKIP)) || []); } catch { return new Set(); } };
@@ -544,7 +555,7 @@ function catProtette() {
   const add = (c, s) => { cats.add(c); coppie.add(c + '|' + (s || '')); };
   RICORRENTI.forEach(r => add(r.categoria, r.sottocategoria));
   // anche le regole "da dove pago": rinominando, il conto suggerito smetterebbe di funzionare
-  REGOLE.forEach(([c, sub]) => sub === '*' ? cats.add(c) : add(c, sub));
+  regole().forEach(([c, sub]) => sub === '*' ? cats.add(c) : add(c, sub));
   [['Spesa','Spesa online'], ['Reddito','Stipendio netto'], ['Reddito','Assegno unico'], RIMB_CAT, ['Entrate Straordinarie','Interessi c/deposito'], ['Utenze','Acqua'], ['Finanziamenti / Debiti','']].forEach(([c,s]) => add(c, s));
   return { cat: c => cats.has(c), sub: (c, s) => coppie.has(c + '|' + (s || '')) };
 }
@@ -655,22 +666,23 @@ async function dopoCat(j) {
 /* ---------------- agenda del mese (v1.12) ---------------- */
 // Operazioni che il report prevede nel mese. Le spunte si mettono da sole quando l'app vede il movimento,
 // altrimenti a mano; finiscono nel foglio "Operazioni" (backend 1.1), che Claude legge per allineare il report.
-// Le regole qui sono una copia del report (sezioni 5.2, 6.2, 7.1, azioni 10): quando cambia il report, va cambiata anche qui.
+// Gli importi (bonifico, Assegno Unico, colpi, intervallo del 22) si leggono dal foglio Config (parNum); la logica degli eventi
+// e le una tantum restano qui e vanno cambiate insieme al report (sezioni 5.2, 6.2, 7.1, 7.2, azioni 10).
 const AGENDA_DAL = '2026-12';
 const LS_OPS = 'ts_ops';
-const BONIFICO_MPS = 400;          // decisione 42 (05/12/2026)
-const AUU_ATTESO = 264.75;         // Assegno Unico dal 17/11/2026
+const bonificoMps = () => parNum('bonifico_mps', 400);           // decisione 42 (05/12/2026)
+const auuAtteso = () => parNum('assegno_unico_atteso', 264.75); // Assegno Unico dal 17/11/2026
 const COLPO_DIC = { 2026: 2000 };  // colpo di dicembre: 2026 decisione 21/43, dal 2027 regola base 2.300 €
 const BBVA_13A = { 2026: 500 };    // dalla 13ª a BBVA (solo 2026, decisione 21)
-const COLPO_GIU = 4500;            // giugno: 2.500 € dalla 14ª + 2.000 € dal 730 (4.1, decisione 22)
+const colpoGiu = () => parNum('colpo_giugno', 4500);             // giugno: 2.500 € dalla 14ª + 2.000 € dal 730 (4.1, decisione 22)
 // Agos si chiude a 05/2028 e il mutuo MPS a 05/2030 (sezione 3, con lo svuotamento da luglio 2027)
 const prestitoDi = (y, mm) => y * 100 + mm < 202806 ? 'Agos' : y * 100 + mm < 203006 ? 'mutuo MPS' : null;
 function colpoDelMese(y, mm) {
   const prestito = prestitoDi(y, mm); if (!prestito || (mm !== 12 && mm !== 6)) return null;
   return mm === 12
-    ? { tipo:'13a', nome:'13ª', importo: COLPO_DIC[y] || 2300, dal:22, bbva: BBVA_13A[y] || 0, prestito,
+    ? { tipo:'13a', nome:'13ª', importo: COLPO_DIC[y] || parNum('colpo_dicembre', 2300), dal:22, bbva: BBVA_13A[y] || 0, prestito,
         resto: y === 2026 ? 'Vacanze e Regali' : 'Casa & Respiro', entro:'entro il 31/12' }
-    : { tipo:'14a', nome:'14ª e del 730', importo: COLPO_GIU, dal:12, bbva:0, prestito, resto:'Casa & Respiro', entro:'entro fine giugno' };
+    : { tipo:'14a', nome:'14ª e del 730', importo: colpoGiu(), dal:12, bbva:0, prestito, resto:'Casa & Respiro', entro:'entro fine giugno' };
 }
 const estinzione = mk => movMese(mk).find(m => m.tipo === 'spesa' && m.conto === 'MPS' && m.categoria === 'Finanziamenti / Debiti' && /agos|mutuo|estinz/i.test(m.nota || '') && m.importo >= 1000);
 function passiColpo(v, mk, c) {
@@ -689,7 +701,7 @@ function passiColpo(v, mk, c) {
   } else {
     v({ key:'14a-importi', g, icon:'payments', titolo:'14ª e rimborso 730: controlla le buste paga', quando:'con gli stipendi di giugno (12-15)',
         dett:'Nella busta di Sabri arrivano 14ª e 730, in quella di Jonathan la 14ª: annota la quota extra di ciascuno', manuale:true });
-    const aMps = trasf(mk, 'Revolut Cointestato', 'MPS', 12).find(m => Math.abs(m.importo - BONIFICO_MPS) > 1);
+    const aMps = trasf(mk, 'Revolut Cointestato', 'MPS', 12).find(m => Math.abs(m.importo - bonificoMps()) > 1);
     v({ key:'14a-mps', g, icon:'swap_horiz', titolo:`A MPS quanto manca per ${eur(c.importo)}`, quando:"appena arriva la 14ª di Jonathan, prima dell'avanzo del 16",
         dett:`${eur(c.importo)} meno la parte extra della busta di Sabri (14ª + 730)`, auto: aMps ? `${eur(aMps.importo)} il ${giornoDi(aMps)}` : null,
         azione:{ label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:'', conto:'Revolut Cointestato', conto_dest:'MPS', nota:`Quota 14ª per estinzione ${c.prestito}` } } });
@@ -725,9 +737,9 @@ function vociAgenda(mk) {
   const g16ok = !RICORRENTI.some(r => r.gruppo === '16' && mk >= r.dal && !confermato(r, mk));
   // stipendio di Sabri → bonifico manuale verso Revolut
   const bon = trasf(mk, 'MPS', 'Revolut Cointestato', 8).find(m => m.importo >= 300 && m.importo <= 700);
-  v({ key:'bonifico-mps', g:12, icon:'swap_horiz', titolo:`Bonifico ${BONIFICO_MPS} € da MPS al cointestato`,
+  v({ key:'bonifico-mps', g:12, icon:'swap_horiz', titolo:`Bonifico ${bonificoMps()} € da MPS al cointestato`,
       quando:'appena arriva lo stipendio di Sabri (12-13)', auto: bon ? `${eur(bon.importo)} il ${giornoDi(bon)}` : null,
-      azione:{ label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:String(BONIFICO_MPS), conto:'MPS', conto_dest:'Revolut Cointestato', nota:'Bonifico stipendio Sabri' } } });
+      azione:{ label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:String(bonificoMps()), conto:'MPS', conto_dest:'Revolut Cointestato', nota:'Bonifico stipendio Sabri' } } });
   if ([3,6,9,12].includes(mm)) {
     const acq = movMese(mk).find(m => m.tipo === 'spesa' && m.conto === 'MPS' && m.categoria === 'Utenze' && m.sottocategoria === 'Acqua');
     v({ key:'acqua', g:12, icon:'receipt_long', titolo:'Bolletta dell\'acqua (circa 70 €, da MPS)', quando:'tra lo stipendio di Sabri e il 21',
@@ -746,8 +758,8 @@ function vociAgenda(mk) {
   const conti = contiReali().map(c => c.nome), nv = conti.filter(n => verificato(n, mk)).length;
   v({ key:'verifica-saldi', g:16, icon:'check', titolo:'Verifica dei saldi con la banca', quando:'dal 16, card "Verifica saldi"', dett:`${nv}/${conti.length} conti`, auto: nv === conti.length ? 'tutti verificati' : null });
   const auu = movMese(mk).find(m => m.tipo === 'entrata' && m.conto === 'MPS' && m.sottocategoria === 'Assegno unico');
-  v({ key:'assegno-unico', g:17, icon:'payments', titolo:'Assegno Unico: controlla l\'importo', quando:`tra il 17 e il 21 · atteso ${eur(AUU_ATTESO)}`,
-      dett: auu && Math.abs(auu.importo - AUU_ATTESO) > 0.5 ? `Arrivati ${eur(auu.importo)}: diverso dall'atteso, è un dato per l'azione 18` : '',
+  v({ key:'assegno-unico', g:17, icon:'payments', titolo:'Assegno Unico: controlla l\'importo', quando:`tra il 17 e il 21 · atteso ${eur(auuAtteso())}`,
+      dett: auu && Math.abs(auu.importo - auuAtteso()) > 0.5 ? `Arrivati ${eur(auu.importo)}: diverso dall'atteso, è un dato per l'azione 18` : '',
       auto: auu ? `${eur(auu.importo)} il ${giornoDi(auu)}` : null });
   // mensilità extra e colpi (4.1, 7.2): 13ª a dicembre, 14ª + rimborso 730 a giugno
   const cx = colpoDelMese(y, mm);
@@ -1373,7 +1385,8 @@ function possibileDoppione(mov) {
 /* ---------------- form movimento a step ---------------- */
 // Regole "da dove pago" (report, sezione 6.1) per categoria/sottocategoria. '*' = tutte le sottocategorie.
 // conto: nome del conto atteso; personale: si paga dal conto personale (non tracciato qui).
-const REGOLE = [
+// Se il foglio Config ha la chiave regole_conto (JSON nello stesso formato) valgono quelle, altrimenti queste (v1.16).
+const REGOLE_BASE = [
   ['Spesa','*',{conto:'Revolut Cointestato',why:'vita quotidiana'}],
   ['Fuori casa','Pranzi lavoro',{personale:'di chi pranza',why:'i pranzi di lavoro si pagano dal conto personale (prima i buoni pasto)'}],
   ['Fuori casa','*',{conto:'Revolut Cointestato',why:'vita quotidiana'}],
@@ -1403,8 +1416,12 @@ const REGOLE = [
   ['Beneficenza','*',{conto:'MPS',why:'donazione in addebito su MPS'}],
   ['Shopping e Svago','Abbonamenti',{conto:'Revolut Cointestato',why:'abbonamenti piccoli: vita quotidiana'}]
 ];
+function regole() {
+  const j = parJson('regole_conto', null);
+  return Array.isArray(j) && j.length && j.every(r => Array.isArray(r) && r.length === 3 && r[2] && typeof r[2] === 'object') ? j : REGOLE_BASE;
+}
 function regolaPer(cat, sub) {
-  const r = REGOLE.find(([c,s]) => c === cat && s === (sub||'')) || REGOLE.find(([c,s]) => c === cat && s === '*');
+  const R = regole(), r = R.find(([c,s]) => c === cat && s === (sub||'')) || R.find(([c,s]) => c === cat && s === '*');
   if (!r) return null;
   const v = r[2];
   if (v.conto && !contiAttivi().some(c => c.nome === v.conto)) return null;
