@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.11.2';
+const APP_VERSION = '1.12.0';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -66,9 +66,10 @@ async function caricaDati() {
   setSync('⏳ sync…');
   try {
     const j = await api('bootstrap');
-    S = { conti:j.conti, categorie:j.categorie, movimenti:j.movimenti, config:j.config };
+    S = { conti:j.conti, categorie:j.categorie, movimenti:j.movimenti, config:j.config, operazioni: Array.isArray(j.operazioni) ? j.operazioni : undefined };
     localStorage.setItem(LS.cache, JSON.stringify({ ...S, ts: Date.now() }));
     await svuotaOutbox();
+    await svuotaOpsLocali();
     setSync('');
   } catch (e) {
     setSync(e.server ? '⚠️ ' + e.message : '📴 offline');
@@ -220,7 +221,7 @@ function vistaHome() {
   ${cardIeri()}
   ${cardSettimana()}
   ${cardOnline()}
-  ${cardControlli()}
+  ${cardAgenda()}
   ${cardRicorrenti()}
   ${cardVerifica()}
   ${cardRimborsi()}
@@ -336,7 +337,7 @@ function bindVista() {
   });
   document.querySelectorAll('[data-conto]').forEach(el => el.onclick = () => apriConto(el.dataset.conto));
   const vt = $('#vedi-tutti'); if (vt) vt.onclick = () => { tab = 'movimenti'; render(); window.scrollTo(0,0); };
-  if (tab === 'home') { bindRicorrenti(); bindControlli(); bindVerifica(); bindRimborsi(); bindAnticipi(); const wk = $('#week'); if (wk) wk.onclick = apriSettimana; const rp = $('#rp-open'); if (rp) rp.onclick = apriRiepilogo; }
+  if (tab === 'home') { bindRicorrenti(); bindAgenda(); bindVerifica(); bindRimborsi(); bindAnticipi(); const wk = $('#week'); if (wk) wk.onclick = apriSettimana; const rp = $('#rp-open'); if (rp) rp.onclick = apriRiepilogo; }
   const fq = $('#f-q');
   if (fq) {
     fq.oninput = () => { filtro.q = fq.value; const pos = fq.selectionStart; render(); const n=$('#f-q'); n.focus(); n.setSelectionRange(pos,pos); };
@@ -413,7 +414,8 @@ const VITA = { dal:'2026-11-23', budget:92, conto:'Revolut Cointestato', escludi
 const ONLINE = { budget:300, giornoInizio:15 };
 const isOrdineOnline = m => m.tipo === 'spesa' && m.categoria === 'Spesa' && (m.sottocategoria === 'Spesa online' || /esselunga\s*online/i.test(m.nota || ''));
 // intervallo del controllo del 22 su MPS (decisione 38, aggiornata il 26/11/2026: Iliad 7,99 → TIM 4,99)
-const intervallo22 = mk => mk < '2026-12' ? [1664, 1714] : [1712, 1762];
+// report 5.2 (05/12/2026): con luce NeN 144 €; se la rata confermata è 131 € diventa [1751, 1801] (azione 43)
+const intervallo22 = mk => mk < '2026-12' ? [1664, 1714] : [1764, 1814];
 
 const LS_SKIP = 'ts_skip';
 const getSkip = () => { try { return new Set(JSON.parse(localStorage.getItem(LS_SKIP)) || []); } catch { return new Set(); } };
@@ -502,35 +504,175 @@ function bindRicorrenti() {
   const ba = $('#ric-all'); if (ba) ba.onclick = () => confermaVoci(vociRicorrenti().filter(v => v.stato === 'scaduta' && v.r.gruppo !== '16'));
 }
 
-// controlli del mese: avanzo dal 16 al 21, MPS dal 22 al 25
-function cardControlli() {
-  const oggi = nowStr().slice(0,10), gg = +oggi.slice(8,10), mk = oggi.slice(0,7);
-  const s = saldi(); const out = [];
-  if (gg >= 16 && gg <= 21 && mk >= '2026-12') {
-    const fatto = tuttiMov().some(m => tagsDi(m).includes(`ric:avanzo:${mk}`));
-    const mancano16 = RICORRENTI.some(r => r.gruppo === '16' && mk >= r.dal && !confermato(r, mk));
-    if (!fatto) {
-      const av = r2(s['Revolut Cointestato'] - 700);
-      out.push(mancano16
-        ? `<div class="ctl"><span class="ctl-ic warn">${svgIcon('savings',20)}</span><div class="bd"><div class="t1">Avanzo del ciclo</div><div class="t2">Prima conferma gli spostamenti del 16</div></div></div>`
-        : av > 0 ? `<div class="ctl"><span class="ctl-ic ok">${svgIcon('savings',20)}</span><div class="bd"><div class="t1">Avanzo da spostare: ${eur(av)}</div><div class="t2">Saldo cointestato − 700 € → Casa & Respiro</div></div><button class="btn mini" id="ctl-avanzo" data-v="${av}">Registra</button></div>`
-        : `<div class="ctl"><span class="ctl-ic bad">${svgIcon('savings',20)}</span><div class="bd"><div class="t1">Nessun avanzo: ${eur(av)}</div><div class="t2">Ciclo chiuso sotto 700 €: si recupera con la regola settimanale</div></div></div>`);
-    }
-  }
-  if (gg >= 22 && gg <= 25) {
-    const [lo, hi] = intervallo22(mk), v = s['MPS'];
-    const fatto = tuttiMov().some(m => tagsDi(m).includes(`ric:integra22:${mk}`));
-    if (!fatto) out.push(v < lo
-      ? `<div class="ctl"><span class="ctl-ic bad">${svgIcon('account_balance',20)}</span><div class="bd"><div class="t1">MPS sotto soglia: ${eur(v)}</div><div class="t2">Intervallo ${lo}-${hi} €: integra ${eur(r2(hi - v))} da Casa & Respiro</div></div><button class="btn mini" id="ctl-mps" data-v="${r2(hi - v)}">Registra</button></div>`
-      : v > hi + 200 ? `<div class="ctl"><span class="ctl-ic warn">${svgIcon('account_balance',20)}</span><div class="bd"><div class="t1">MPS molto sopra soglia: ${eur(v)}</div><div class="t2">${eur(r2(v - hi))} oltre il limite di ${hi} €: controlla che non manchi un addebito; se è avanzo vero, è un dato per la revisione dei Pocket</div></div></div>`
-      : `<div class="ctl"><span class="ctl-ic ok">${svgIcon('account_balance',20)}</span><div class="bd"><div class="t1">MPS a posto: ${eur(v)}</div><div class="t2">Intervallo ${lo}-${hi} € · ${v > hi ? 'sopra' : 'dentro'}: nessuna azione</div></div></div>`);
-  }
-  return out.length ? `<div class="sec-h"><h2>Controlli del mese</h2></div><div class="card list">${out.join('')}</div>` : '';
+/* ---------------- agenda del mese (v1.12) ---------------- */
+// Operazioni che il report prevede nel mese. Le spunte si mettono da sole quando l'app vede il movimento,
+// altrimenti a mano; finiscono nel foglio "Operazioni" (backend 1.1), che Claude legge per allineare il report.
+// Le regole qui sono una copia del report (sezioni 5.2, 6.2, 7.1, azioni 10): quando cambia il report, va cambiata anche qui.
+const AGENDA_DAL = '2026-12';
+const LS_OPS = 'ts_ops';
+const BONIFICO_MPS = 400;          // decisione 42 (05/12/2026)
+const AUU_ATTESO = 264.75;         // Assegno Unico dal 17/11/2026
+const COLPO_DIC = { 2026: 2000 };  // colpo Agos di dicembre: 2026 decisione 21/43, dal 2027 regola base 2.300 €
+const BBVA_13A = { 2026: 500 };    // dalla 13ª a BBVA (solo 2026, decisione 21)
+const getOpsLoc = () => { try { return JSON.parse(localStorage.getItem(LS_OPS)) || {}; } catch { return {}; } };
+const opsServer = () => Array.isArray(S.operazioni);
+function opRegistrata(id) {
+  if (opsServer()) { const o = S.operazioni.find(x => x.id === id); if (o) return o; }
+  return getOpsLoc()[id] || null;
 }
-function bindControlli() {
-  const mk = nowStr().slice(0,7);
-  const a = $('#ctl-avanzo'); if (a) a.onclick = () => { apriForm(null); Object.assign(F, { tipo:'trasferimento', importoTxt:String(a.dataset.v).replace('.',','), conto:'Revolut Cointestato', conto_dest:'Casa & Respiro', nota:'Avanzo del ciclo', tag:`ric:avanzo:${mk}`, step:'riepilogo' }); renderForm(); };
-  const m = $('#ctl-mps'); if (m) m.onclick = () => { apriForm(null); Object.assign(F, { tipo:'trasferimento', importoTxt:String(m.dataset.v).replace('.',','), conto:'Casa & Respiro', conto_dest:'MPS', nota:'Integrazione controllo del 22', tag:`ric:integra22:${mk}`, step:'riepilogo' }); renderForm(); };
+const movMese = mk => tuttiMov().filter(m => meseKey(m.data) === mk);
+const giornoDi = m => +m.data.slice(8,10);
+const trasf = (mk, da, a, dal = 1) => movMese(mk).filter(m => m.tipo === 'trasferimento' && m.conto === da && m.conto_dest === a && giornoDi(m) >= dal);
+function stipendio(mk, conto, dal = 1) { return movMese(mk).find(m => m.tipo === 'entrata' && m.conto === conto && m.sottocategoria === 'Stipendio netto' && giornoDi(m) >= dal); }
+
+function vociAgenda(mk) {
+  const [y, mm] = mk.split('-').map(Number), s = saldi(), out = [];
+  const v = (o) => out.push(o);
+  const g16ok = !RICORRENTI.some(r => r.gruppo === '16' && mk >= r.dal && !confermato(r, mk));
+  // stipendio di Sabri → bonifico manuale verso Revolut
+  const bon = trasf(mk, 'MPS', 'Revolut Cointestato', 8).find(m => m.importo >= 300 && m.importo <= 700);
+  v({ key:'bonifico-mps', g:12, icon:'swap_horiz', titolo:`Bonifico ${BONIFICO_MPS} € da MPS al cointestato`,
+      quando:'appena arriva lo stipendio di Sabri (12-13)', auto: bon ? `${eur(bon.importo)} il ${giornoDi(bon)}` : null,
+      azione:{ label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:String(BONIFICO_MPS), conto:'MPS', conto_dest:'Revolut Cointestato', nota:'Bonifico stipendio Sabri' } } });
+  if ([3,6,9,12].includes(mm)) {
+    const acq = movMese(mk).find(m => m.tipo === 'spesa' && m.conto === 'MPS' && m.categoria === 'Utenze' && m.sottocategoria === 'Acqua');
+    v({ key:'acqua', g:12, icon:'receipt_long', titolo:'Bolletta dell\'acqua (circa 70 €, da MPS)', quando:'tra lo stipendio di Sabri e il 21',
+        auto: acq ? `${eur(acq.importo)} il ${giornoDi(acq)}` : null,
+        azione:{ label:'Registra', prefill:{ tipo:'spesa', importoTxt:'70', conto:'MPS', categoria:'Utenze', sottocategoria:'Acqua', nota:'Acqua', catScelta:true, contoScelto:true } } });
+  }
+  v({ key:'spostamenti-16', g:16, icon:'savings', titolo:'Spostamenti automatici del 16', quando:'il 16, conferma la card "Da confermare"', auto: g16ok ? 'confermati' : null });
+  // avanzo del ciclo
+  const avMov = movMese(mk).find(m => tagsDi(m).includes(`ric:avanzo:${mk}`))
+    || trasf(mk, 'Revolut Cointestato', 'Casa & Respiro', 16).find(m => giornoDi(m) <= 17 && Math.abs(m.importo - 200) > 0.005);
+  const av = r2(s['Revolut Cointestato'] - 700);
+  v({ key:'avanzo', g:16, icon:'savings', titolo:'Avanzo su Casa & Respiro', quando:'il 16, come prima operazione, dopo gli spostamenti',
+      dett: g16ok && !avMov ? (av > 0 ? `Saldo cointestato − 700 € = ${eur(av)}` : `Saldo sotto 700 € (${eur(av)}): niente da spostare, spunta a mano`) : 'Saldo del cointestato − 700 €',
+      auto: avMov ? `${eur(avMov.importo)} il ${giornoDi(avMov)}` : null, manuale: g16ok && av <= 0,
+      azione: g16ok && av > 0 ? { label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:String(av), conto:'Revolut Cointestato', conto_dest:'Casa & Respiro', nota:'Avanzo del ciclo', tag:`ric:avanzo:${mk}` } } : null });
+  const conti = contiReali().map(c => c.nome), nv = conti.filter(n => verificato(n, mk)).length;
+  v({ key:'verifica-saldi', g:16, icon:'check', titolo:'Verifica dei saldi con la banca', quando:'dal 16, card "Verifica saldi"', dett:`${nv}/${conti.length} conti`, auto: nv === conti.length ? 'tutti verificati' : null });
+  const auu = movMese(mk).find(m => m.tipo === 'entrata' && m.conto === 'MPS' && m.sottocategoria === 'Assegno unico');
+  v({ key:'assegno-unico', g:17, icon:'payments', titolo:'Assegno Unico: controlla l\'importo', quando:`tra il 17 e il 21 · atteso ${eur(AUU_ATTESO)}`,
+      dett: auu && Math.abs(auu.importo - AUU_ATTESO) > 0.5 ? `Arrivati ${eur(auu.importo)}: diverso dall'atteso, è un dato per l'azione 18` : '',
+      auto: auu ? `${eur(auu.importo)} il ${giornoDi(auu)}` : null });
+  // dicembre: 13ª e colpo
+  if (mm === 12) {
+    const colpo = COLPO_DIC[y] || 2300, bbva = BBVA_13A[y] || 0;
+    const sab = stipendio(mk, 'MPS', 22), jon = stipendio(mk, 'Revolut Cointestato', 22);
+    v({ key:'13a-importi', g:22, icon:'payments', titolo:'Segna le 13ª nette di entrambi', quando:'il 22, dai cedolini',
+        auto: sab && jon ? `Sabri ${eur(sab.importo)} · Jonathan ${eur(jon.importo)}` : null, dett: sab || jon ? `Registrata: ${sab ? 'Sabri ' + eur(sab.importo) : ''}${jon ? ' Jonathan ' + eur(jon.importo) : ''}` : 'Come entrata "Stipendio netto" con data del 22' });
+    if (bbva) { const b = trasf(mk, 'Revolut Cointestato', 'Esterno', 22).find(m => Math.abs(m.importo - bbva) < 1);
+      v({ key:'13a-bbva', g:22, icon:'shield', titolo:`${eur(bbva)} dalla 13ª a BBVA`, quando:'il 22, dal cointestato', auto: b ? `il ${giornoDi(b)}` : null,
+          azione:{ label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:String(bbva), conto:'Revolut Cointestato', conto_dest:'Esterno', nota:'13ª a BBVA (fondo emergenza)' } } }); }
+    const aMps = trasf(mk, 'Revolut Cointestato', 'MPS', 22)[0], quota = sab ? r2(Math.max(0, colpo - sab.importo)) : null;
+    v({ key:'13a-mps', g:22, icon:'swap_horiz', titolo:`A MPS quanto manca per ${eur(colpo)}`, quando:'il 22, dal cointestato',
+        dett: quota !== null ? `${eur(colpo)} − 13ª di Sabri = ${eur(quota)}` : `${eur(colpo)} meno la 13ª di Sabri (prima segnala)`, auto: aMps ? `${eur(aMps.importo)} il ${giornoDi(aMps)}` : null,
+        azione: quota ? { label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:String(quota), conto:'Revolut Cointestato', conto_dest:'MPS', nota:'Quota 13ª per estinzione Agos' } } : null });
+    const reintFatto = movMese(mk).some(m => tagsDi(m).some(t => t.startsWith('reint:'))), apert = anticipiAperti();
+    if (reintFatto || apert.length) v({ key:'13a-reintegro', g:22, icon:'redeem', titolo:'Reintegra gli anticipi su Casa & Respiro', quando:'il 22, card "Da reintegrare"',
+        dett: apert.length ? `${eur(r2(apert.reduce((t,m) => t + +m.importo, 0)))} da reintegrare` : '', auto: !apert.length && reintFatto ? 'fatto' : null });
+    const reg = trasf(mk, 'Revolut Cointestato', 'Vacanze e Regali', 22)[0];
+    v({ key:'13a-regali', g:22, icon:'redeem', titolo:'Il resto della 13ª su Vacanze e Regali', quando:'il 22, dopo BBVA, MPS e reintegro', auto: reg ? `${eur(reg.importo)} il ${giornoDi(reg)}` : null,
+        azione:{ label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:'', conto:'Revolut Cointestato', conto_dest:'Vacanze e Regali', nota:'Resto 13ª per i regali' } } });
+    const ag = movMese(mk).find(m => m.tipo === 'spesa' && m.conto === 'MPS' && m.categoria === 'Finanziamenti / Debiti' && /agos/i.test(m.nota || '') && m.importo >= 1000);
+    v({ key:'agos-estinzione', g:22, icon:'account_balance', titolo:`Estinzione parziale Agos ${eur(colpo)} da MPS`, quando:'dal 22, entro il 31/12', auto: ag ? `${eur(ag.importo)} il ${giornoDi(ag)}` : null,
+        azione:{ label:'Registra', prefill:{ tipo:'spesa', importoTxt:String(colpo), conto:'MPS', categoria:'Finanziamenti / Debiti', sottocategoria:'', nota:'Agos estinzione parziale', catScelta:true, contoScelto:true } } });
+    v({ key:'agos-condizioni', g:22, icon:'edit_calendar', titolo:'Agos: riduzione della durata e rimborso dei costi', quando:'insieme all\'estinzione', dett:'Chiedi esplicitamente la riduzione della durata (non della rata) e il rimborso pro quota dei costi', manuale:true });
+  }
+  // controllo del 22 (dopo l'eventuale colpo)
+  const [lo, hi] = intervallo22(mk), integ = movMese(mk).find(m => tagsDi(m).includes(`ric:integra22:${mk}`));
+  const oggi = nowStr().slice(0,7) === mk ? +nowStr().slice(8,10) : 31;
+  // a dicembre i soldi del colpo Agos passano da MPS: finché l'estinzione non è registrata non contano nel controllo
+  const colpoInCorso = mm === 12 && !movMese(mk).some(m => m.tipo === 'spesa' && m.conto === 'MPS' && m.categoria === 'Finanziamenti / Debiti' && /agos/i.test(m.nota || '') && m.importo >= 1000);
+  const fondiColpo = !colpoInCorso ? 0 : Math.min(COLPO_DIC[y] || 2300,
+    ((stipendio(mk, 'MPS', 22) || {}).importo || 0) + trasf(mk, 'Revolut Cointestato', 'MPS', 22).reduce((t,m) => t + +m.importo, 0));
+  const mps = r2(s['MPS'] - fondiColpo);
+  const da22 = oggi >= 22;
+  v({ key:'controllo-22', g:22, icon:'account_balance', titolo:'Controllo del 22 su MPS', quando:`il 22 · intervallo ${lo}-${hi} € (+70 € se l'acqua del trimestre non è pagata)`,
+      dett: !da22 ? (mm === 12 ? 'Dopo l\'estinzione Agos' : '') : `MPS ${fondiColpo ? 'senza i ' + eur(r2(fondiColpo)) + ' per Agos' : 'oggi'} ${eur(mps)}${mps < lo ? ` · sotto: integra ${eur(r2(hi - mps))} da Casa & Respiro` : mps > hi ? ' · sopra: nessuna azione' : ' · dentro: nessuna azione'}`,
+      auto: integ ? `integrati ${eur(integ.importo)}` : null, manuale:true,
+      azione: da22 && mps < lo ? { label:'Integra', prefill:{ tipo:'trasferimento', importoTxt:String(r2(hi - mps)), conto:'Casa & Respiro', conto_dest:'MPS', nota:'Integrazione controllo del 22', tag:`ric:integra22:${mk}` } } : null });
+  // una tantum dal report (azioni aperte con scadenza nel mese)
+  (UNA_TANTUM[mk] || []).forEach(o => v({ ...o, auto: o.trova ? o.trova(mk) : null, manuale: !o.trova || o.manuale }));
+  return out.map(o => ({ ...o, id:`${mk}:${o.key}`, reg: opRegistrata(`${mk}:${o.key}`) }))
+    .map(o => ({ ...o, fatta: !!(o.auto || (o.reg && o.reg.stato === 'fatto' && o.reg.origine !== 'auto')) }))
+    .sort((a,b) => a.g - b.g);
+}
+const UNA_TANTUM = {
+  '2026-12': [
+    { key:'azione-42', g:1, icon:'work', titolo:'Paghe Quanture: reddito 2026 e versamento a Fon.Te', quando:'entro metà dicembre (azione 42)', dett:'Reddito di lavoro dipendente 2026 previsto e possibilità di un versamento straordinario sulla busta di dicembre' },
+    { key:'bollo-sabri', g:1, icon:'directions_car', titolo:'Bollo dell\'auto di Sabri (circa 297 €)', quando:'a dicembre, dal Pocket Scadenze',
+      trova: mk => { const b = movMese(mk).find(m => m.tipo === 'spesa' && m.conto === 'Scadenze' && /bollo/i.test(m.nota || '')); return b ? `${eur(b.importo)} il ${giornoDi(b)}` : null; },
+      prefill:null },
+    { key:'cashew', g:16, icon:'sync', titolo:'Fine del doppio inserimento su Cashew', quando:'dal 16/12' },
+    { key:'azione-43', g:20, icon:'bolt', titolo:'Conferma della rata luce NeN', quando:'quando arriva (azione 43)', dett:'Comunica l\'importo: si aggiornano l\'intervallo del 22 e la voce ricorrente' },
+    { key:'azione-6', g:28, icon:'shield', titolo:'Coperture vita: pagina di polizza Allianz e capitale Turtleneck', quando:'entro dicembre (azione 6)' }
+  ]
+};
+
+function cardAgenda() {
+  const mk = nowStr().slice(0,7); if (mk < AGENDA_DAL) return '';
+  const voci = vociAgenda(mk), gg = +nowStr().slice(8,10);
+  sincronizzaAuto(voci);
+  const aperte = voci.filter(o => !o.fatta), fatte = voci.filter(o => o.fatta);
+  // in vista solo quello che tocca da oggi in poi entro 3 giorni; il resto del mese sta chiuso sotto "Più avanti"
+  const ora = aperte.filter(o => o.g <= gg + 3), dopo = aperte.filter(o => o.g > gg + 3);
+  const meseNome = new Date().toLocaleDateString('it-IT',{month:'long'});
+  const riga = o => {
+    const futura = !o.fatta && o.g > gg;
+    const stato = o.fatta ? `<span class="ctl-ic ok">${svgIcon('check',20)}</span>` : `<span class="ctl-ic ${futura ? '' : 'warn'}">${svgIcon(o.icon,20)}</span>`;
+    const sotto = o.fatta ? (o.auto || (o.reg && ('spuntata' + (o.reg.data ? ' il ' + String(o.reg.data).slice(8,10) + '/' + String(o.reg.data).slice(5,7) : '')))) : [o.quando, o.dett].filter(Boolean).join(' · ');
+    const btnAz = !o.fatta && o.azione ? `<button class="btn mini" data-ag-az="${esc(o.key)}">${esc(o.azione.label)}</button>` : '';
+    const puoSpuntare = !o.auto;
+    const btnTick = o.fatta ? (!o.auto ? `<button class="icon-btn sm ag-undo" data-ag-undo="${esc(o.id)}" aria-label="Togli la spunta">${svgIcon('close',18)}</button>` : '')
+      : puoSpuntare ? `<button class="icon-btn sm ok" data-ag-ok="${esc(o.key)}" aria-label="Fatto">${svgIcon('check',18)}</button>` : '';
+    return `<div class="ctl ag ${o.fatta ? 'ag-done' : ''} ${futura ? 'ag-fut' : ''}">${stato}<div class="bd"><div class="t1">${esc(o.titolo)}</div><div class="t2">${esc(sotto)}</div></div>${btnAz}${btnTick}</div>`;
+  };
+  return `<div class="sec-h"><h2>Da fare a ${meseNome}</h2><span class="muted small">${fatte.length}/${voci.length}</span></div>
+  <div class="card list">${ora.map(riga).join('') || `<div class="ctl"><div class="bd"><div class="t1">${dopo.length ? 'Niente da fare oggi' : 'Tutto fatto per questo mese'}</div>${dopo.length ? `<div class="t2">Prossima: ${esc(dopo[0].titolo)} (dal ${dopo[0].g})</div>` : ''}</div></div>`}
+  ${dopo.length ? `<details class="ag-fatte"><summary class="muted small">Più avanti nel mese (${dopo.length})</summary>${dopo.map(riga).join('')}</details>` : ''}
+  ${fatte.length ? `<details class="ag-fatte"><summary class="muted small">Fatte (${fatte.length})</summary>${fatte.map(riga).join('')}</details>` : ''}</div>
+  ${opsServer() ? '' : '<p class="muted small" style="margin:4px 8px 0">Le spunte restano su questo telefono finché non aggiorni il backend del foglio (versione 1.1).</p>'}`;
+}
+let opsInVolo = new Set();
+async function scriviOp(op) {
+  if (opsServer()) {
+    try { const j = await api('op_set', { op }); S.operazioni = S.operazioni.filter(x => x.id !== op.id).concat(j.op); persistiCache(); return true; }
+    catch (e) { if (e.server) toast('Spunta non salvata: ' + e.message, 4000); }
+  }
+  const l = getOpsLoc(); l[op.id] = op; localStorage.setItem(LS_OPS, JSON.stringify(l)); return false;
+}
+function sincronizzaAuto(voci) {
+  if (!opsServer()) return;
+  voci.forEach(o => {
+    if (opsInVolo.has(o.id)) return;
+    if (o.auto && !(o.reg && o.reg.stato === 'fatto')) {
+      opsInVolo.add(o.id);
+      scriviOp({ id:o.id, mese:o.id.slice(0,7), titolo:o.titolo, stato:'fatto', data:nowStr(), origine:'auto', nota:o.auto }).finally(() => opsInVolo.delete(o.id));
+    } else if (!o.auto && o.reg && o.reg.origine === 'auto' && S.operazioni.some(x => x.id === o.id)) {
+      // il movimento che l'aveva spuntata non c'è più (cancellato o modificato): la spunta automatica si toglie
+      opsInVolo.add(o.id);
+      api('op_del', { id:o.id }).then(() => { S.operazioni = S.operazioni.filter(x => x.id !== o.id); persistiCache(); }).catch(() => {}).finally(() => opsInVolo.delete(o.id));
+    }
+  });
+}
+async function svuotaOpsLocali() {
+  if (!opsServer()) return;
+  const l = getOpsLoc(), ids = Object.keys(l); if (!ids.length) return;
+  for (const id of ids) { try { const j = await api('op_set', { op: l[id] }); S.operazioni = S.operazioni.filter(x => x.id !== id).concat(j.op); delete l[id]; } catch (e) { if (e.server) delete l[id]; } }
+  localStorage.setItem(LS_OPS, JSON.stringify(l));
+}
+function bindAgenda() {
+  const mk = nowStr().slice(0,7); if (mk < AGENDA_DAL) return;
+  const voci = vociAgenda(mk), trova = k => voci.find(o => o.key === k);
+  document.querySelectorAll('[data-ag-az]').forEach(b => b.onclick = () => { const o = trova(b.dataset.agAz); apriForm(null); Object.assign(F, { ...o.azione.prefill, importoTxt:String(o.azione.prefill.importoTxt || '').replace('.',','), step: o.azione.prefill.importoTxt ? 'riepilogo' : 'importo' }); renderForm(); });
+  document.querySelectorAll('[data-ag-ok]').forEach(b => b.onclick = async () => { const o = trova(b.dataset.agOk); b.disabled = true;
+    const ok = await scriviOp({ id:o.id, mese:mk, titolo:o.titolo, stato:'fatto', data:nowStr(), origine:'manuale', nota:'' });
+    toast(ok ? 'Spuntata ✓' : 'Spuntata sul telefono'); render(); });
+  document.querySelectorAll('[data-ag-undo]').forEach(b => b.onclick = async () => { const id = b.dataset.agUndo; b.disabled = true;
+    const l = getOpsLoc(); if (l[id]) { delete l[id]; localStorage.setItem(LS_OPS, JSON.stringify(l)); }
+    if (opsServer() && S.operazioni.some(x => x.id === id)) { try { await api('op_del', { id }); S.operazioni = S.operazioni.filter(x => x.id !== id); persistiCache(); } catch (e) { toast('Errore: ' + e.message, 4000); } }
+    render(); });
 }
 
 // budget settimanale della vita quotidiana (regola 6.2)

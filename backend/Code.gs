@@ -1,6 +1,6 @@
 /**
  * Tracker spese - backend Apps Script
- * Versione 1.0 (schema_version 1)
+ * Versione 1.1 (schema_version 1)
  *
  * Tutte le chiamate arrivano in POST con Content-Type text/plain
  * (evita il preflight CORS, che Apps Script non gestisce).
@@ -8,19 +8,26 @@
  *
  * Azioni:
  *   ping                          -> {ok, versione}
- *   bootstrap                     -> {ok, conti, categorie, movimenti, config}
+ *   bootstrap                     -> {ok, conti, categorie, movimenti, config, operazioni}
  *   add     {movimento}           -> {ok, movimento}
  *   update  {movimento}           -> {ok, movimento}    (movimento.id obbligatorio)
  *   delete  {id}                  -> {ok, id}
+ *   op_set  {op}                  -> {ok, op}           (1.1: spunta dell'agenda, inserisce o aggiorna per id)
+ *   op_del  {id}                  -> {ok, id}           (1.1: toglie la spunta)
+ *
+ * Il foglio "Operazioni" (registro delle operazioni del mese) si crea da solo al primo bootstrap.
  */
 
-const VERSIONE = '1.0';
+const VERSIONE = '1.1';
 const SHEET_MOV = 'Movimenti';
 const SHEET_CONTI = 'Conti';
 const SHEET_CAT = 'Categorie';
 const SHEET_CFG = 'Config';
 const COLONNE = ['id', 'data', 'tipo', 'importo', 'conto', 'conto_dest',
                  'categoria', 'sottocategoria', 'nota', 'tag', 'origine'];
+const SHEET_OPS = 'Operazioni';
+const COLONNE_OPS = ['id', 'mese', 'titolo', 'stato', 'data', 'origine', 'nota'];
+const STATI_OPS = ['fatto', 'saltato'];
 const TIPI = ['spesa', 'entrata', 'trasferimento', 'rettifica'];
 const TZ = 'Europe/Rome';
 
@@ -55,6 +62,8 @@ function doPost(e) {
       case 'add':       return conLock(() => aggiungi(req.movimento));
       case 'update':    return conLock(() => aggiorna(req.movimento));
       case 'delete':    return conLock(() => elimina(req.id));
+      case 'op_set':    return conLock(() => opSalva(req.op));
+      case 'op_del':    return conLock(() => opElimina(req.id));
       default:          return risposta({ ok: false, errore: 'Azione sconosciuta: ' + req.action });
     }
   } catch (err) {
@@ -76,8 +85,58 @@ function bootstrap() {
     conti: leggiTabella(SHEET_CONTI),
     categorie: leggiTabella(SHEET_CAT),
     config: leggiTabella(SHEET_CFG),
-    movimenti: leggiTabella(SHEET_MOV).map(normalizzaLetto)
+    movimenti: leggiTabella(SHEET_MOV).map(normalizzaLetto),
+    operazioni: leggiTabellaSh(foglioOps()).map(normalizzaOp)
   };
+}
+
+/* ---------- Registro delle operazioni (1.1) ---------- */
+
+function foglioOps() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_OPS);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_OPS);
+    sh.getRange(1, 1, 1, COLONNE_OPS.length).setValues([COLONNE_OPS]).setFontWeight('bold');
+    sh.getRange('A:G').setNumberFormat('@');   // tutto testo: id, mese e data non vanno convertiti
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function opSalva(o) {
+  if (!o || !/^\d{4}-\d{2}:[a-z0-9-]+$/.test(String(o.id || ''))) throw new Error('id operazione non valido');
+  const stato = String(o.stato || 'fatto');
+  if (STATI_OPS.indexOf(stato) < 0) throw new Error('stato non valido: ' + stato);
+  const op = {
+    id: String(o.id),
+    mese: String(o.id).slice(0, 7),
+    titolo: String(o.titolo || '').slice(0, 200),
+    stato: stato,
+    data: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(o.data || '')) ? String(o.data) : Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'),
+    origine: o.origine === 'auto' ? 'auto' : 'manuale',
+    nota: String(o.nota || '').slice(0, 300)
+  };
+  const sh = foglioOps();
+  const riga = COLONNE_OPS.map(c => op[c]);
+  const r = trovaRiga(sh, op.id);
+  if (r > 0) sh.getRange(r, 1, 1, COLONNE_OPS.length).setNumberFormat('@').setValues([riga]);
+  else { sh.appendRow(riga); sh.getRange(sh.getLastRow(), 1, 1, COLONNE_OPS.length).setNumberFormat('@').setValues([riga]); }
+  return { ok: true, op: op };
+}
+
+function opElimina(id) {
+  if (!id) throw new Error('id mancante');
+  const sh = foglioOps();
+  const r = trovaRiga(sh, id);
+  if (r > 0) sh.deleteRow(r);   // già assente: va bene lo stesso
+  return { ok: true, id: id };
+}
+
+function normalizzaOp(o) {
+  if (o.data instanceof Date) o.data = Utilities.formatDate(o.data, TZ, 'yyyy-MM-dd HH:mm:ss');
+  o.id = String(o.id); o.mese = String(o.id).slice(0, 7);
+  return o;
 }
 
 function aggiungi(m) {
@@ -175,8 +234,10 @@ function foglio(nome) {
   return sh;
 }
 
-function leggiTabella(nome) {
-  const v = foglio(nome).getDataRange().getValues();
+function leggiTabella(nome) { return leggiTabellaSh(foglio(nome)); }
+
+function leggiTabellaSh(sh) {
+  const v = sh.getDataRange().getValues();
   const head = v.shift();
   return v.filter(r => r.some(x => x !== '')).map(r => {
     const o = {};

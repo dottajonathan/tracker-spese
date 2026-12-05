@@ -281,3 +281,11 @@ html.locked body{overflow:hidden}
 .ric .t1.wrap{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .card.rint-on{box-shadow:inset 0 0 0 2px var(--accent)}
 .week-r b{white-space:nowrap}
+
+/* agenda del mese (v1.12) */
+.ctl.ag-fut{opacity:.62}
+.ctl.ag-done .t1{font-weight:600;color:var(--muted)}
+.ag-fatte{border-top:1px solid var(--line, color-mix(in srgb,var(--text) 10%,transparent))}
+.ag-fatte>summary{padding:10px 12px;cursor:pointer;list-style:none}
+.ag-fatte>summary::-webkit-details-marker{display:none}
+.ctl.ag .btn.mini{flex:none}
