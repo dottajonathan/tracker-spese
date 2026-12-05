@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.14.2';
+const APP_VERSION = '1.15.0';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -696,7 +696,7 @@ function passiColpo(v, mk, c) {
   }
   const reintFatto = movMese(mk).some(m => tagsDi(m).some(t => t.startsWith('reint:'))), apert = anticipiAperti();
   if (reintFatto || apert.length) v({ key:`${k}-reintegro`, g, icon:'redeem', titolo:'Reintegra gli anticipi su Casa & Respiro', quando:'card "Da reintegrare"',
-      dett: apert.length ? `${eur(r2(apert.reduce((t,m) => t + +m.importo, 0)))} da reintegrare` : '', auto: !apert.length && reintFatto ? 'fatto' : null });
+      dett: apert.length ? `${eur(r2(apert.reduce((t,m) => t + m.residuo, 0)))} da reintegrare` : '', auto: !apert.length && reintFatto ? 'fatto' : null });
   const est = estinzione(mk);
   v({ key: k === '13a' ? 'agos-estinzione' : 'colpo-giu-estinzione', g, icon:'account_balance', titolo:`Estinzione parziale ${c.prestito} ${eur(c.importo)} da MPS`, quando:`appena MPS ha i soldi, ${c.entro}`, auto: est ? `${eur(est.importo)} il ${giornoDi(est)}` : null,
       azione:{ label:'Registra', prefill:{ tipo:'spesa', importoTxt:String(c.importo), conto:'MPS', categoria:'Finanziamenti / Debiti', sottocategoria:'', nota:`${c.prestito} estinzione parziale`, catScelta:true, contoScelto:true } } });
@@ -1225,29 +1225,78 @@ function bindRimborsi() {
 // Anticipi da reintegrare: spese pagate da un Pocket "in prestito" (tag "da reintegrare"), da restituire con la 13ª
 // (decisione 31: regali di Natale anticipati da Casa & Respiro, restituiti il 22 dicembre con la quota della 13ª per i regali).
 const REINTEGRO = { mmdd: '12-22', etichetta: '22 dicembre, con la 13ª' };
+// Reintegri (v1.15): il tag di un trasferimento "reint:id1+id2=50.00" chiude id1 per intero e reintegra 50 € di id2.
+// Il residuo di ogni spesa "da reintegrare" è l'importo meno quanto già reintegrato; la spesa resta aperta finché il residuo è sopra zero.
+function reintegrato() {
+  const out = {};
+  tuttiMov().forEach(m => tagsDi(m).forEach(t => { if (!t.startsWith('reint:')) return;
+    t.slice(6).split('+').forEach(x => { const [id, v] = x.split('='); if (!id) return; out[id] = (out[id] || 0) + (v === undefined ? Infinity : +v || 0); }); }));
+  return out;
+}
 function anticipiAperti() {
-  const tutti = tuttiMov(), chiusi = new Set();
-  tutti.forEach(m => tagsDi(m).forEach(t => { if (t.startsWith('reint:')) t.slice(6).split('+').forEach(id => chiusi.add(id)); }));
-  return tutti.filter(m => m.id && !m._pending && m.tipo === 'spesa' && tagsDi(m).includes('da reintegrare') && !chiusi.has(m.id));
+  const fatto = reintegrato();
+  return tuttiMov().filter(m => m.id && !m._pending && m.tipo === 'spesa' && tagsDi(m).includes('da reintegrare'))
+    .map(m => ({ ...m, residuo: r2(Math.max(0, +m.importo - Math.min(+m.importo, fatto[m.id] || 0))) }))
+    .filter(m => m.residuo > 0.005);
 }
 function cardAnticipi() {
   const ap = anticipiAperti(); if (!ap.length) return '';
-  const tot = r2(ap.reduce((t,m) => t + +m.importo, 0)), oggi = nowStr().slice(5,10), ora = oggi >= REINTEGRO.mmdd;
-  const perConto = {}; ap.forEach(m => perConto[m.conto] = r2((perConto[m.conto] || 0) + +m.importo));
-  const conti = Object.keys(perConto);
+  const tot = r2(ap.reduce((t,m) => t + m.residuo, 0)), ora = nowStr().slice(5,10) >= REINTEGRO.mmdd;
   return `<div class="sec-h"><h2>Da reintegrare</h2><span class="muted small">${eur(tot)}</span></div>
   <div class="card ${ora ? 'rint-on' : ''}" style="padding:14px 16px">
-    <div class="muted small">${ora ? 'È il momento: reintegra con la 13ª' : 'Promemoria per il ' + REINTEGRO.etichetta}</div>
-    ${ap.map(m => `<div class="sum-row"><span>${esc(m.nota || m.categoria)} <span class="muted small">· ${esc(m.conto)}</span></span><span class="sum-v">${eur(m.importo)}</span></div>`).join('')}
-    ${ora ? conti.map(c => `<button class="btn" style="margin-top:12px;width:100%" data-rint="${esc(c)}">Reintegra ${eur(perConto[c])} su ${esc(c)}</button>`).join('') : ''}
+    <div class="muted small">${ora ? 'È il momento: reintegra con la 13ª' : 'Di regola si reintegra il ' + REINTEGRO.etichetta + ', ma puoi farlo quando vuoi'}</div>
+    ${ap.map(m => `<div class="sum-row"><span>${esc(m.nota || m.categoria)} <span class="muted small">· ${esc(m.conto)}${m.residuo < +m.importo - 0.005 ? ' · resta ' + eur(m.residuo) + ' di ' + eur(+m.importo) : ''}</span></span><span class="sum-v">${eur(m.residuo)}</span></div>`).join('')}
+    <button class="btn ${ora ? '' : 'sec'}" style="margin-top:12px;width:100%" id="rint-scegli">Reintegra…</button>
   </div>`;
 }
-function bindAnticipi() {
-  document.querySelectorAll('[data-rint]').forEach(b => b.onclick = () => {
-    const c = b.dataset.rint, ap = anticipiAperti().filter(m => m.conto === c), tot = r2(ap.reduce((t,m) => t + +m.importo, 0));
-    apriForm(null); Object.assign(F, { tipo:'trasferimento', importoTxt:String(tot).replace('.',','), conto:'Revolut Cointestato', conto_dest:c,
-      nota:'Reintegro anticipo: ' + ap.map(m => m.nota || m.categoria).join(', '), tag:'reint:' + ap.map(m => m.id).join('+'), step:'riepilogo' }); renderForm();
-  });
+function bindAnticipi() { const b = $('#rint-scegli'); if (b) b.onclick = () => apriReintegro(); }
+function apriReintegro(soloId) {
+  const ap = anticipiAperti(); if (!ap.length) return toast('Niente da reintegrare');
+  const scelti = {}; ap.forEach(m => scelti[m.id] = { on: soloId ? m.id === soloId : true, v: m.residuo });
+  const conti = contiReali().map(c => c.nome), dest = [...new Set(ap.map(m => m.conto))];
+  let origine = 'Revolut Cointestato';
+  const html = () => {
+    const sel = ap.filter(m => scelti[m.id].on), tot = r2(sel.reduce((t,m) => t + (scelti[m.id].v || 0), 0)), s = saldi();
+    const tredicesima = nowStr().slice(5,10) >= REINTEGRO.mmdd;
+    const avvisi = [];
+    if (sel.some(m => m.conto === origine)) avvisi.push(`Non puoi reintegrare ${esc(origine)} da se stesso: togli quelle spese o cambia conto di origine.`);
+    if (tot > 0 && s[origine] - tot < 0) avvisi.push(`Su ${esc(origine)} ci sono ${eur(s[origine])}: non bastano.`);
+    else if (origine === 'Revolut Cointestato' && !tredicesima && tot > 0) avvisi.push(`Escono dai soldi della vita quotidiana: l'avanzo del 16 sarà più basso di ${eur(tot)}.`);
+    return `<div class="wz-top"><button class="icon-btn" id="ri-back" aria-label="Chiudi">${svgIcon('close',22)}</button><span></span><span style="width:40px"></span></div>
+    <h2 class="wz-h">Cosa reintegri?</h2>
+    ${dest.map(c => `<div class="set-sec">Su ${esc(c)}</div><div class="card list">${ap.filter(m => m.conto === c).map(m => `<div class="set-row ri-row">
+      <label class="ri-l"><input type="checkbox" data-ri-on="${esc(m.id)}" ${scelti[m.id].on ? 'checked' : ''}><span>${esc(m.nota || m.categoria)}<br><span class="muted small">${esc(m.data.slice(8,10) + '/' + m.data.slice(5,7))} · aperti ${eur(m.residuo)}</span></span></label>
+      <input class="ri-v" inputmode="decimal" data-ri-v="${esc(m.id)}" value="${String(scelti[m.id].v).replace('.',',')}" ${scelti[m.id].on ? '' : 'disabled'}></div>`).join('')}</div>`).join('')}
+    <label>Prendi i soldi da</label><select id="ri-orig">${conti.map(c => `<option ${c === origine ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    ${avvisi.map(a => `<div class="hint warn" style="margin-top:10px">${svgIcon('lightbulb',18)}<span>${a}</span></div>`).join('')}
+    <div class="btns"><button class="btn" id="ri-ok" ${tot > 0 && !avvisi.some(a => a.startsWith('Non puoi') || a.endsWith('non bastano.')) ? '' : 'disabled'}>Reintegra ${eur(tot)}</button></div>
+    <p class="muted small" style="margin:8px 2px 0">Un trasferimento per ogni Pocket. Se metti meno del residuo, la spesa resta nella card con quello che manca.</p>`;
+  };
+  const disegna = () => { sheet(html()); bind(); };
+  const bind = () => {
+    $('#ri-back').onclick = chiudi;
+    document.querySelectorAll('[data-ri-on]').forEach(c => c.onchange = () => { scelti[c.dataset.riOn].on = c.checked; disegna(); });
+    document.querySelectorAll('[data-ri-v]').forEach(i => i.onchange = () => { const m = ap.find(x => x.id === i.dataset.riV), v = parseImporto(i.value);
+      if (!isFinite(v) || v <= 0) { toast('Importo non valido'); } else if (v > m.residuo + 0.005) { toast(`Al massimo ${eur(m.residuo)}`); scelti[m.id].v = m.residuo; } else scelti[m.id].v = r2(v);
+      disegna(); });
+    $('#ri-orig').onchange = e => { origine = e.target.value; disegna(); };
+    $('#ri-ok').onclick = async () => {
+      const b = $('#ri-ok'); b.disabled = true; b.textContent = '…';
+      const sel = ap.filter(m => scelti[m.id].on && scelti[m.id].v > 0);
+      const movs = [...new Set(sel.map(m => m.conto))].map(c => { const g = sel.filter(m => m.conto === c);
+        const tag = 'reint:' + g.map(m => scelti[m.id].v >= m.residuo - 0.005 && m.residuo >= +m.importo - 0.005 ? m.id : `${m.id}=${scelti[m.id].v.toFixed(2)}`).join('+');
+        return { tipo:'trasferimento', importo: r2(g.reduce((t,m) => t + scelti[m.id].v, 0)), conto: origine, conto_dest: c, data: nowStr(),
+          nota: 'Reintegro: ' + g.map(m => m.nota || m.categoria).join(', ').slice(0, 300), tag }; });
+      if (movs.some(m => m.tag.length > 200)) { b.disabled = false; b.textContent = 'Reintegra'; return toast('Troppe spese in un colpo solo: dividile in due reintegri', 4000); }
+      let ok = 0;
+      for (const mov of movs) {
+        try { const j = await api('add', { movimento: mov }); S.movimenti.push(j.movimento); ok++; }
+        catch (e) { if (!e.server) { const ob = getOutbox(); ob.push({ tempId:'tmp'+Date.now()+ok, movimento:mov }); setOutbox(ob); ok++; } else toast('Errore: ' + e.message, 4000); }
+      }
+      persistiCache(); chiudi(); render(); if (ok) toast(ok === movs.length ? 'Reintegrato ✓' : `Salvati ${ok} trasferimenti su ${movs.length}`, 3000);
+    };
+  };
+  disegna();
 }
 
 /* ---------------- impostazioni ---------------- */
@@ -1488,6 +1537,7 @@ function renderRiepilogo() {
     ${F.tipo==='rettifica' || F.tipo==='trasferimento' ? `<label>Nota</label><input id="f-nota2" value="${esc(F.nota)}" placeholder="facoltativa">` : ''}
     <label>Tag</label><div class="chips">${TAG_PRESET.map(t=>`<button class="chip ${tags.includes(t)?'on':''}" data-tag="${t}">${t}</button>`).join('')}</div>
     <label>Data e ora</label><input id="f-data" type="datetime-local" step="1" value="${esc(F.data.replace(' ','T'))}">
+    ${F.id && anticipiAperti().some(m => m.id === F.id) ? `<button class="btn sec" id="f-rint" style="margin-top:12px">${svgIcon('redeem',20)} Reintegra questa spesa</button>` : ''}
     <div class="btns">${F.id?'<button class="btn danger" id="f-del">Elimina</button>':''}<button class="btn" id="f-ok">${F.id?'Salva':'Aggiungi'}</button></div>`;
 }
 
@@ -1550,6 +1600,7 @@ function bindForm() {
     const tags = (F.tag||'').split(',').map(t=>t.trim()).filter(Boolean);
     document.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => { leggiData(); leggiNota2(); const t = new Set(tags); t.has(b.dataset.tag) ? t.delete(b.dataset.tag) : t.add(b.dataset.tag); F.tag = [...t].join(', '); renderForm(); });
     const del = $('#f-del'); if (del) del.onclick = () => confermaElimina(F.id);
+    const fr = $('#f-rint'); if (fr) fr.onclick = () => { const id = F.id; chiudi(); apriReintegro(id); };
     $('#f-ok').onclick = async () => {
       leggiData(); leggiNota2();
       let imp = parseImporto(F.importoTxt);

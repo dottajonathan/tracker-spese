@@ -293,3 +293,8 @@ html.locked body{overflow:hidden}
 /* card della Home e categorie (v1.14) */
 .hl-row{gap:8px}.hl-ctl{display:flex;align-items:center;gap:6px;flex:none}
 .hl-ctl .icon-btn:disabled{opacity:.35}
+
+/* reintegro a scelta (v1.15) */
+.ri-row{gap:10px}.ri-l{display:flex;gap:10px;align-items:center;flex:1;min-width:0}
+.ri-l input{width:20px;height:20px;flex:none;accent-color:var(--accent)}
+.ri-v{width:96px;flex:none;text-align:right;padding:9px 10px}
