@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -66,7 +66,7 @@ async function caricaDati() {
   setSync('⏳ sync…');
   try {
     const j = await api('bootstrap');
-    S = { conti:j.conti, categorie:j.categorie, movimenti:j.movimenti, config:j.config, operazioni: Array.isArray(j.operazioni) ? j.operazioni : undefined };
+    S = { conti:j.conti, categorie:j.categorie, movimenti:j.movimenti, config:j.config, operazioni: Array.isArray(j.operazioni) ? j.operazioni : undefined, backend: String(j.versione || '1.0') };
     localStorage.setItem(LS.cache, JSON.stringify({ ...S, ts: Date.now() }));
     await svuotaOutbox();
     await svuotaOpsLocali();
@@ -210,6 +210,21 @@ function vistaHome() {
   const ent = r2(delMese.filter(m => m.tipo === 'entrata').reduce((a,m) => a + +m.importo, 0));
   const recenti = tuttiMov().slice().sort((a,b) => b.data.localeCompare(a.data)).slice(0, 10);
   const meseNome = new Date().toLocaleDateString('it-IT',{month:'long'});
+  const blocchi = {
+    ieri: cardIeri, settimana: cardSettimana, online: cardOnline, agenda: cardAgenda, ricorrenti: cardRicorrenti,
+    verifica: cardVerifica, rimborsi: cardRimborsi, anticipi: cardAnticipi,
+    conti: () => `<div class="sec-h"><h2>Conti e Pocket</h2></div>
+  <div class="accs">
+  ${reali.map(c => { const col = contoColor(c.nome); return `<button class="acc-card" data-conto="${esc(c.nome)}" style="--c:${col}">
+      <span class="acc-ic">${svgIcon(c.tipo==='pocket'?'savings':c.tipo==='deposito'?'account_balance':'account_balance_wallet',20)}</span>
+      <span class="acc-name">${esc(c.nome)}</span>
+      <span class="acc-bal ${s[c.nome]<0?'neg':''}">${eur(s[c.nome])}</span>
+      <span class="acc-sub">${esc(c.tipo)}${c.banca?' · '+esc(c.banca):''}</span></button>`; }).join('')}
+  </div>`,
+    ultimi: () => `<div class="sec-h"><h2>Ultimi movimenti</h2><button class="link" id="vedi-tutti">Vedi tutti</button></div>
+  ${listaPerGiorno(recenti)}`
+  };
+  const L = layoutHome();
   return `<section class="hero">
     <div class="hero-lab">Totale disponibile</div>
     <div class="hero-tot">${eur(tot)}</div>
@@ -218,24 +233,7 @@ function vistaHome() {
       <div class="hero-chip"><span class="dot neg">${svgIcon('arrow_upward',16)}</span><div><div class="hc-lab">Spese di ${meseNome}</div><div class="hc-val">${eur(usc)}</div></div></div>
     </div>
   </section>
-  ${cardIeri()}
-  ${cardSettimana()}
-  ${cardOnline()}
-  ${cardAgenda()}
-  ${cardRicorrenti()}
-  ${cardVerifica()}
-  ${cardRimborsi()}
-  ${cardAnticipi()}
-  <div class="sec-h"><h2>Conti e Pocket</h2></div>
-  <div class="accs">
-  ${reali.map(c => { const col = contoColor(c.nome); return `<button class="acc-card" data-conto="${esc(c.nome)}" style="--c:${col}">
-      <span class="acc-ic">${svgIcon(c.tipo==='pocket'?'savings':c.tipo==='deposito'?'account_balance':'account_balance_wallet',20)}</span>
-      <span class="acc-name">${esc(c.nome)}</span>
-      <span class="acc-bal ${s[c.nome]<0?'neg':''}">${eur(s[c.nome])}</span>
-      <span class="acc-sub">${esc(c.tipo)}${c.banca?' · '+esc(c.banca):''}</span></button>`; }).join('')}
-  </div>
-  <div class="sec-h"><h2>Ultimi movimenti</h2><button class="link" id="vedi-tutti">Vedi tutti</button></div>
-  ${listaPerGiorno(recenti)}
+  ${L.ordine.filter(id => !L.nascoste.includes(id)).map(id => blocchi[id]()).join('\n')}
   <p class="muted small" style="text-align:center;margin:18px 0 4px">Spiccioli v${APP_VERSION}</p>`;
 }
 
@@ -504,6 +502,153 @@ function bindRicorrenti() {
   const ba = $('#ric-all'); if (ba) ba.onclick = () => confermaVoci(vociRicorrenti().filter(v => v.stato === 'scaduta' && v.r.gruppo !== '16'));
 }
 
+/* ---------------- disposizione della Home (v1.14) ---------------- */
+// Ordine e card nascoste restano sul telefono (localStorage). Il riquadro del totale resta sempre in cima.
+const LS_HOME = 'ts_home';
+const BLOCCHI_HOME = [
+  ['ieri', 'Riepilogo di ieri'], ['settimana', 'Vita quotidiana · settimana'], ['online', 'Spesa online'],
+  ['agenda', 'Da fare nel mese'], ['ricorrenti', 'Da confermare'], ['verifica', 'Verifica saldi'],
+  ['rimborsi', 'Da rimborsare'], ['anticipi', 'Da reintegrare'], ['conti', 'Conti e Pocket'], ['ultimi', 'Ultimi movimenti']
+];
+function layoutHome() {
+  let c = {}; try { c = JSON.parse(localStorage.getItem(LS_HOME)) || {}; } catch {}
+  const ids = BLOCCHI_HOME.map(b => b[0]);
+  // le card nuove di versioni future si aggiungono in fondo, quelle sparite si ignorano
+  const ordine = (Array.isArray(c.ordine) ? c.ordine.filter(id => ids.includes(id)) : []).concat(ids.filter(id => !(c.ordine || []).includes(id)));
+  return { ordine, nascoste: Array.isArray(c.nascoste) ? c.nascoste.filter(id => ids.includes(id)) : [] };
+}
+const salvaLayoutHome = l => { try { localStorage.setItem(LS_HOME, JSON.stringify(l)); } catch {} };
+function apriLayoutHome() {
+  const l = layoutHome(), nome = id => (BLOCCHI_HOME.find(b => b[0] === id) || [id, id])[1];
+  sheet(`<div class="wz-top"><button class="icon-btn" id="hl-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><h2 class="wz-h" style="margin:0">Card della Home</h2><span style="width:40px"></span></div>
+    <p class="muted small" style="margin:4px 2px 12px">Sposta con le frecce, nascondi con l'interruttore. Una card nascosta non avvisa più: l'agenda e "Da confermare" conviene tenerle visibili.</p>
+    <div class="card list">${l.ordine.map((id, i) => `<div class="set-row hl-row"><span>${esc(nome(id))}</span><span class="hl-ctl">
+      <button class="icon-btn sm" data-hl-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Su">${svgIcon('arrow_upward',18)}</button>
+      <button class="icon-btn sm" data-hl-down="${i}" ${i === l.ordine.length - 1 ? 'disabled' : ''} aria-label="Giù">${svgIcon('arrow_downward',18)}</button>
+      <label class="toggle"><input type="checkbox" data-hl-vis="${id}" ${l.nascoste.includes(id) ? '' : 'checked'}><span></span></label></span></div>`).join('')}</div>
+    <button class="btn sec" id="hl-reset" style="margin-top:12px">Ripristina la disposizione iniziale</button>`);
+  const sposta = (i, d) => { const o = l.ordine.slice(); [o[i], o[i + d]] = [o[i + d], o[i]]; salvaLayoutHome({ ...l, ordine:o }); render(); apriLayoutHome(); };
+  document.querySelectorAll('[data-hl-up]').forEach(b => b.onclick = () => sposta(+b.dataset.hlUp, -1));
+  document.querySelectorAll('[data-hl-down]').forEach(b => b.onclick = () => sposta(+b.dataset.hlDown, 1));
+  document.querySelectorAll('[data-hl-vis]').forEach(c => c.onchange = () => { const id = c.dataset.hlVis;
+    const n = c.checked ? l.nascoste.filter(x => x !== id) : l.nascoste.concat(id); l.nascoste = n; salvaLayoutHome(l); render(); });
+  $('#hl-reset').onclick = () => { localStorage.removeItem(LS_HOME); render(); apriLayoutHome(); };
+  $('#hl-back').onclick = apriImpostazioni;
+}
+
+/* ---------------- gestione categorie (v1.14, backend 1.2) ---------------- */
+// Le categorie che l'app riconosce per nome (agenda, ricorrenti, vita quotidiana, rimborsi) non si rinominano né si eliminano:
+// cambiando nome quei controlli smetterebbero di funzionare senza dare errori. Natura e consumo si possono sempre cambiare.
+function catProtette() {
+  const coppie = new Set(), cats = new Set(VITA.escludiCat.concat(['Spesa', 'Reddito', 'Finanziamenti / Debiti', RIMB_CAT[0]]));
+  const add = (c, s) => { cats.add(c); coppie.add(c + '|' + (s || '')); };
+  RICORRENTI.forEach(r => add(r.categoria, r.sottocategoria));
+  [['Spesa','Spesa online'], ['Reddito','Stipendio netto'], ['Reddito','Assegno unico'], RIMB_CAT, ['Entrate Straordinarie','Interessi c/deposito'], ['Utenze','Acqua'], ['Finanziamenti / Debiti','']].forEach(([c,s]) => add(c, s));
+  return { cat: c => cats.has(c), sub: (c, s) => coppie.has(c + '|' + (s || '')) };
+}
+const usoCat = (tipo, cat, sub) => S.movimenti.filter(m => m.tipo === tipo && m.categoria === cat && (sub === null || String(m.sottocategoria || '') === String(sub || ''))).length;
+let catTipo = 'spesa';
+function apriCategorie() {
+  const P = catProtette();
+  const righe = S.categorie.filter(c => c.tipo === catTipo);
+  const nomi = [...new Set(righe.map(c => c.categoria))].sort((a,b) => a.localeCompare(b, 'it'));
+  sheet(`<div class="wz-top"><button class="icon-btn" id="cat-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><h2 class="wz-h" style="margin:0">Categorie</h2><span style="width:40px"></span></div>
+    <div class="seg" id="cat-tipo">${[['spesa','Spese'],['entrata','Entrate']].map(([k,l]) => `<button data-t="${k}" class="${catTipo===k?'on':''}">${l}</button>`).join('')}</div>
+    <button class="btn sec" id="cat-new" style="margin:12px 0">${svgIcon('add',20)} Nuova categoria</button>
+    <div class="card list">${nomi.map(n => { const [ic, col] = catDef(n), subs = righe.filter(c => c.categoria === n).map(c => String(c.sottocategoria || '')).filter(Boolean);
+      return `<button class="set-row" data-cat="${esc(n)}"><span style="display:flex;gap:12px;align-items:center;min-width:0">${bolla(ic, col, 34)}<span style="min-width:0"><b>${esc(n)}</b>${P.cat(n) ? ` <span class="muted">${svgIcon('lock',14)}</span>` : ''}<br><span class="muted small">${subs.length ? esc(subs.join(', ')) : 'nessuna sottocategoria'}</span></span></span>${svgIcon('chevron_right',20)}</button>`; }).join('')}</div>
+    ${catSupportate() ? '' : '<p class="muted small" style="margin:10px 4px">Per modificare le categorie serve il backend del foglio versione 1.2: finché non lo aggiorni puoi solo guardarle.</p>'}`);
+  $('#cat-back').onclick = apriImpostazioni;
+  document.querySelectorAll('#cat-tipo button').forEach(b => b.onclick = () => { catTipo = b.dataset.t; apriCategorie(); });
+  $('#cat-new').onclick = () => catForm({ nuova:true });
+  document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => apriCategoria(b.dataset.cat));
+}
+const catSupportate = () => Array.isArray(S.operazioni) && S.backend >= '1.2';
+function apriCategoria(nome) {
+  const P = catProtette(), righe = S.categorie.filter(c => c.tipo === catTipo && c.categoria === nome);
+  const n = usoCat(catTipo, nome, null), prot = P.cat(nome), ok = catSupportate();
+  sheet(`<div class="wz-top"><button class="icon-btn" id="cat-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><span></span><span style="width:40px"></span></div>
+    <h2 class="wz-h">${esc(nome)}</h2>
+    <p class="muted small" style="margin:-6px 2px 12px">${n} movimenti${prot ? ' · usata dalle regole dell\'app: nome bloccato' : ''}</p>
+    <div class="set-sec">Sottocategorie</div>
+    <div class="card list">${righe.map(r => { const s = String(r.sottocategoria || ''); return `<button class="set-row" data-sub="${esc(s)}"><span>${s ? esc(s) : '<span class="muted">(senza sottocategoria)</span>'}${P.sub(nome, s) ? ` <span class="muted">${svgIcon('lock',14)}</span>` : ''}<br><span class="muted small">${usoCat(catTipo, nome, s)} movimenti${catTipo === 'spesa' ? ' · ' + esc(r.natura || 'variabile') + ((r.consumo === true || r.consumo === 'TRUE') ? ' · consumo' : '') : ''}</span></span>${svgIcon('chevron_right',20)}</button>`; }).join('')}</div>
+    ${ok ? `<button class="btn sec" id="cat-addsub" style="margin-top:12px">${svgIcon('add',20)} Aggiungi sottocategoria</button>
+    ${prot ? '' : `<button class="btn sec" id="cat-ren" style="margin-top:8px">${svgIcon('tune',20)} Rinomina categoria</button>
+    <button class="btn danger" id="cat-del" style="margin-top:8px">${svgIcon('delete',20)} Elimina categoria</button>`}` : ''}`);
+  $('#cat-back').onclick = apriCategorie;
+  document.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => catForm({ categoria:nome, sottocategoria:b.dataset.sub }));
+  const a = $('#cat-addsub'); if (a) a.onclick = () => catForm({ nuova:true, categoria:nome });
+  const r = $('#cat-ren'); if (r) r.onclick = () => catRinominaTutta(nome);
+  const d = $('#cat-del'); if (d) d.onclick = () => catEliminaForm(nome, null);
+}
+// form unico: nuova categoria, nuova sottocategoria, modifica di una sottocategoria
+function catForm(o) {
+  const P = catProtette(), ok = catSupportate();
+  const riga = o.nuova ? null : S.categorie.find(c => c.tipo === catTipo && c.categoria === o.categoria && String(c.sottocategoria || '') === o.sottocategoria);
+  const bloccata = riga && P.sub(o.categoria, o.sottocategoria);
+  const nat = riga ? (riga.natura || 'variabile') : 'variabile', cons = riga ? (riga.consumo === true || riga.consumo === 'TRUE') : catTipo === 'spesa';
+  const titolo = o.nuova ? (o.categoria ? 'Nuova sottocategoria' : 'Nuova categoria') : 'Sottocategoria';
+  sheet(`<div class="wz-top"><button class="icon-btn" id="cat-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><span></span><span style="width:40px"></span></div>
+    <h2 class="wz-h">${titolo}</h2>
+    ${o.nuova && !o.categoria ? `<label>Nome della categoria</label><input id="c-cat" maxlength="60" autocomplete="off">` : `<p class="muted small" style="margin:-6px 2px 10px">in ${esc(o.categoria)}</p>`}
+    <label>Sottocategoria${o.nuova && !o.categoria ? ' (facoltativa)' : ''}</label><input id="c-sub" maxlength="60" autocomplete="off" value="${esc(o.sottocategoria || '')}" ${bloccata || !ok ? 'disabled' : ''}>
+    ${bloccata ? '<p class="muted small" style="margin:6px 2px 0">Nome bloccato: le regole dell\'app la riconoscono così.</p>' : ''}
+    ${catTipo === 'spesa' ? `<label>Natura</label><div class="seg" id="c-nat">${[['variabile','Variabile'],['fissa','Fissa']].map(([k,l]) => `<button data-n="${k}" class="${nat===k?'on':''}">${l}</button>`).join('')}</div>
+    <div class="set-row" style="padding:14px 2px"><span>Spesa di consumo<br><span class="muted small">Conta nelle spese del mese e nei grafici</span></span><label class="toggle"><input type="checkbox" id="c-cons" ${cons ? 'checked' : ''} ${ok ? '' : 'disabled'}><span></span></label></div>` : ''}
+    ${ok ? `<div class="btns"><button class="btn" id="c-ok">Salva</button></div>
+    ${!o.nuova && !bloccata ? `<button class="btn danger" id="c-del" style="margin-top:8px">${svgIcon('delete',20)} Elimina sottocategoria</button>` : ''}` : ''}`);
+  let natura = nat;
+  document.querySelectorAll('#c-nat button').forEach(b => b.onclick = () => { natura = b.dataset.n; document.querySelectorAll('#c-nat button').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#cat-back').onclick = () => o.categoria ? apriCategoria(o.categoria) : apriCategorie();
+  const del = $('#c-del'); if (del) del.onclick = () => catEliminaForm(o.categoria, o.sottocategoria);
+  const okb = $('#c-ok'); if (okb) okb.onclick = async () => {
+    const cat = o.categoria || $('#c-cat').value.trim(), sub = $('#c-sub').value.trim(), consumo = $('#c-cons') ? $('#c-cons').checked : false;
+    if (!cat) return toast('Scrivi il nome della categoria');
+    okb.disabled = true;
+    try {
+      const j = o.nuova ? await api('cat_add', { riga:{ tipo:catTipo, categoria:cat, sottocategoria:sub, natura, consumo } })
+        : await api('cat_update', { da:{ tipo:catTipo, categoria:o.categoria, sottocategoria:o.sottocategoria }, a:{ sottocategoria:sub, natura, consumo } });
+      await dopoCat(j); apriCategoria(cat);
+    } catch (e) { okb.disabled = false; toast('Errore: ' + e.message, 4000); }
+  };
+}
+function catRinominaTutta(nome) {
+  sheet(`<div class="wz-top"><button class="icon-btn" id="cat-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><span></span><span style="width:40px"></span></div>
+    <h2 class="wz-h">Rinomina ${esc(nome)}</h2>
+    <label>Nuovo nome</label><input id="c-cat" maxlength="60" autocomplete="off" value="${esc(nome)}">
+    <p class="muted small" style="margin:8px 2px 0">Cambia anche nei ${usoCat(catTipo, nome, null)} movimenti che la usano. L'icona torna quella generica.</p>
+    <div class="btns"><button class="btn" id="c-ok">Rinomina</button></div>`);
+  $('#cat-back').onclick = () => apriCategoria(nome);
+  $('#c-ok').onclick = async () => { const nuovo = $('#c-cat').value.trim(); if (!nuovo || nuovo === nome) return apriCategoria(nome);
+    $('#c-ok').disabled = true;
+    try { await dopoCat(await api('cat_update', { da:{ tipo:catTipo, categoria:nome, sottocategoria:null }, a:{ categoria:nuovo } })); apriCategoria(nuovo); }
+    catch (e) { $('#c-ok').disabled = false; toast('Errore: ' + e.message, 4000); } };
+}
+function catEliminaForm(cat, sub) {
+  const n = usoCat(catTipo, cat, sub), tutta = sub === null;
+  const dest = S.categorie.filter(c => c.tipo === catTipo && !(c.categoria === cat && (tutta || String(c.sottocategoria || '') === sub)));
+  const lab = c => c.categoria + (c.sottocategoria ? ' › ' + c.sottocategoria : '');
+  sheet(`<div class="wz-top"><button class="icon-btn" id="cat-back" aria-label="Indietro">${svgIcon('arrow_back',22)}</button><span></span><span style="width:40px"></span></div>
+    <h2 class="wz-h">Elimina ${esc(tutta ? cat : cat + ' › ' + (sub || '(senza sottocategoria)'))}</h2>
+    ${n ? `<p class="muted small" style="margin:-6px 2px 10px">È usata da ${n} movimenti: scegli dove spostarli.</p>
+      <label>Sposta i movimenti in</label><select id="c-dest"><option value="">Scegli…</option>${dest.map((c,i) => `<option value="${i}">${esc(lab(c))}</option>`).join('')}</select>`
+      : '<p class="muted small" style="margin:-6px 2px 10px">Nessun movimento la usa.</p>'}
+    <div class="btns"><button class="btn danger" id="c-ok">Elimina</button></div>`);
+  $('#cat-back').onclick = () => tutta ? apriCategoria(cat) : catForm({ categoria:cat, sottocategoria:sub });
+  $('#c-ok').onclick = async () => {
+    let sposta;
+    if (n) { const v = $('#c-dest').value; if (v === '') return toast('Scegli dove spostare i movimenti'); const d = dest[+v]; sposta = { categoria:d.categoria, sottocategoria:String(d.sottocategoria || '') }; }
+    $('#c-ok').disabled = true;
+    try { await dopoCat(await api('cat_del', { da:{ tipo:catTipo, categoria:cat, sottocategoria:sub }, sposta }));
+      if (!tutta && S.categorie.some(c => c.tipo === catTipo && c.categoria === cat)) apriCategoria(cat); else apriCategorie(); }
+    catch (e) { $('#c-ok').disabled = false; toast('Errore: ' + e.message, 4000); }
+  };
+}
+async function dopoCat(j) {
+  S.categorie = j.categorie;
+  if (j.movimenti_aggiornati) { toast(`Aggiornati ${j.movimenti_aggiornati} movimenti`); await caricaDati(); } else { persistiCache(); toast('Salvato ✓'); render(); }
+}
+
 /* ---------------- agenda del mese (v1.12) ---------------- */
 // Operazioni che il report prevede nel mese. Le spunte si mettono da sole quando l'app vede il movimento,
 // altrimenti a mano; finiscono nel foglio "Operazioni" (backend 1.1), che Claude legge per allineare il report.
@@ -682,7 +827,7 @@ function cardAgenda() {
   <div class="card list">${ora.map(riga).join('') || `<div class="ctl"><div class="bd"><div class="t1">${dopo.length ? 'Niente da fare oggi' : 'Tutto fatto per questo mese'}</div>${dopo.length ? `<div class="t2">Prossima: ${esc(dopo[0].titolo)} (dal ${dopo[0].g})</div>` : ''}</div></div>`}
   ${dopo.length ? `<details class="ag-fatte"><summary class="muted small">Più avanti nel mese (${dopo.length})</summary>${dopo.map(riga).join('')}</details>` : ''}
   ${fatte.length ? `<details class="ag-fatte"><summary class="muted small">Fatte (${fatte.length})</summary>${fatte.map(riga).join('')}</details>` : ''}</div>
-  ${opsServer() ? '' : '<p class="muted small" style="margin:4px 8px 0">Le spunte restano su questo telefono finché non aggiorni il backend del foglio (versione 1.1).</p>'}`;
+  ${opsServer() ? '' : '<p class="muted small" style="margin:4px 8px 0">Le spunte restano su questo telefono finché non aggiorni il backend del foglio (versione 1.2).</p>'}`;
 }
 let opsInVolo = new Set();
 async function scriviOp(op) {
@@ -1121,6 +1266,11 @@ function apriImpostazioni() {
     <div class="set-sec">Tema</div>
     <div class="themes">${TEMI.map(([k,l,ic,bg]) => `<button data-th="${k}" class="${t===k?'on':''}"><span class="sw" style="background:${bg};color:${k==='light'?'#1B1D24':'#E7E9EF'}">${k==='auto'?'':svgIcon(ic,18)}</span>${l}</button>`).join('')}</div>
     <p class="muted small" style="margin:8px 2px 0">Automatico segue il tema chiaro/scuro del telefono.</p>
+    <div class="set-sec">Personalizza</div>
+    <div class="card list">
+      <button class="set-row" id="set-home" style="border-top:0"><span>Card della Home<br><span class="muted small">Ordine e card nascoste</span></span>${svgIcon('chevron_right',20)}</button>
+      <button class="set-row" id="set-cat"><span>Categorie<br><span class="muted small">Crea, rinomina, elimina</span></span>${svgIcon('chevron_right',20)}</button>
+    </div>
     <div class="set-sec">App</div>
     <div class="card list">
       <div class="set-row"><span>Versione</span><span class="muted">${APP_VERSION}</span></div>
@@ -1140,6 +1290,8 @@ function apriImpostazioni() {
   (async () => { const el = $('#set-persist'); if (!el) return;
     try { el.textContent = navigator.storage && await navigator.storage.persisted() ? 'sì' : 'no'; } catch { el.textContent = 'n/d'; } })();
   $('#set-sync').onclick = () => { chiudi(); caricaDati(); toast('Aggiornamento…'); };
+  $('#set-home').onclick = apriLayoutHome;
+  $('#set-cat').onclick = apriCategorie;
   $('#set-lock').onchange = async e => {
     const cb = e.target;
     if (cb.checked) {

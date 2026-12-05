@@ -1,6 +1,6 @@
 /**
  * Tracker spese - backend Apps Script
- * Versione 1.1 (schema_version 1)
+ * Versione 1.2 (schema_version 1)
  *
  * Tutte le chiamate arrivano in POST con Content-Type text/plain
  * (evita il preflight CORS, che Apps Script non gestisce).
@@ -14,11 +14,17 @@
  *   delete  {id}                  -> {ok, id}
  *   op_set  {op}                  -> {ok, op}           (1.1: spunta dell'agenda, inserisce o aggiorna per id)
  *   op_del  {id}                  -> {ok, id}           (1.1: toglie la spunta)
+ *   cat_add {riga}                -> {ok, categorie}    (1.2: nuova categoria o sottocategoria)
+ *   cat_update {da, a}            -> {ok, categorie, movimenti_aggiornati}
+ *                                    (1.2: rinomina o cambia natura/consumo; rinominare aggiorna anche i movimenti)
+ *   cat_del {da, sposta?}         -> {ok, categorie, movimenti_aggiornati}
+ *                                    (1.2: elimina; se ci sono movimenti serve sposta = {categoria, sottocategoria})
+ *   In da, sottocategoria null = tutta la categoria (tutte le sue sottocategorie).
  *
  * Il foglio "Operazioni" (registro delle operazioni del mese) si crea da solo al primo bootstrap.
  */
 
-const VERSIONE = '1.1';
+const VERSIONE = '1.2';
 const SHEET_MOV = 'Movimenti';
 const SHEET_CONTI = 'Conti';
 const SHEET_CAT = 'Categorie';
@@ -64,6 +70,9 @@ function doPost(e) {
       case 'delete':    return conLock(() => elimina(req.id));
       case 'op_set':    return conLock(() => opSalva(req.op));
       case 'op_del':    return conLock(() => opElimina(req.id));
+      case 'cat_add':    return conLock(() => catAggiungi(req.riga));
+      case 'cat_update': return conLock(() => catAggiorna(req.da, req.a));
+      case 'cat_del':    return conLock(() => catElimina(req.da, req.sposta));
       default:          return risposta({ ok: false, errore: 'Azione sconosciuta: ' + req.action });
     }
   } catch (err) {
@@ -172,6 +181,94 @@ function elimina(id) {
   if (r < 0) throw new Error('Movimento non trovato: ' + id);
   sh.deleteRow(r);
   return { ok: true, id: id };
+}
+
+/* ---------- Categorie (1.2) ---------- */
+
+const COLONNE_CAT = ['categoria', 'sottocategoria', 'tipo', 'consumo', 'natura'];
+
+function catRighe() {
+  const sh = foglio(SHEET_CAT);
+  const v = sh.getDataRange().getValues();
+  const head = v[0];
+  const idx = {}; COLONNE_CAT.forEach(c => { idx[c] = head.indexOf(c); if (idx[c] < 0) throw new Error('Colonna mancante in Categorie: ' + c); });
+  return { sh: sh, head: head, idx: idx, righe: v.slice(1).map((r, i) => ({ n: i + 2, r: r })) };
+}
+const testo = x => String(x === undefined || x === null ? '' : x).trim();
+function corrisponde(r, idx, da) {
+  return testo(r[idx.tipo]) === testo(da.tipo) && testo(r[idx.categoria]) === testo(da.categoria) &&
+         (da.sottocategoria === null || da.sottocategoria === undefined || testo(r[idx.sottocategoria]) === testo(da.sottocategoria));
+}
+function validaNome(n, campo) {
+  n = testo(n);
+  if (campo === 'categoria' && !n) throw new Error('Il nome della categoria è vuoto');
+  if (n.length > 60) throw new Error('Nome troppo lungo');
+  return n;
+}
+function catAggiungi(x) {
+  if (!x) throw new Error('riga mancante');
+  const tipo = testo(x.tipo); if (tipo !== 'spesa' && tipo !== 'entrata') throw new Error('tipo non valido: ' + tipo);
+  const cat = validaNome(x.categoria, 'categoria'), sub = validaNome(x.sottocategoria, 'sottocategoria');
+  const C = catRighe();
+  if (C.righe.some(o => corrisponde(o.r, C.idx, { tipo: tipo, categoria: cat, sottocategoria: sub }))) throw new Error('Esiste già: ' + cat + (sub ? ' / ' + sub : ''));
+  const riga = C.head.map(h => h === 'categoria' ? cat : h === 'sottocategoria' ? sub : h === 'tipo' ? tipo
+    : h === 'consumo' ? (x.consumo === false || x.consumo === 'FALSE' ? false : tipo === 'spesa')
+    : h === 'natura' ? (tipo === 'spesa' ? (x.natura === 'fissa' ? 'fissa' : 'variabile') : '') : '');
+  C.sh.appendRow(riga);
+  return { ok: true, categorie: leggiTabella(SHEET_CAT) };
+}
+// rinomina nei movimenti: categoria (e sottocategoria, se indicata) del tipo dato
+function rinominaMovimenti(da, nuovaCat, nuovaSub) {
+  const sh = foglio(SHEET_MOV), v = sh.getDataRange().getValues(), head = v[0];
+  const iT = head.indexOf('tipo'), iC = head.indexOf('categoria'), iS = head.indexOf('sottocategoria');
+  let n = 0;
+  for (let i = 1; i < v.length; i++) {
+    if (testo(v[i][iT]) !== testo(da.tipo) || testo(v[i][iC]) !== testo(da.categoria)) continue;
+    if (da.sottocategoria !== null && da.sottocategoria !== undefined && testo(v[i][iS]) !== testo(da.sottocategoria)) continue;
+    if (nuovaCat !== null) sh.getRange(i + 1, iC + 1).setValue(nuovaCat);
+    if (nuovaSub !== null) sh.getRange(i + 1, iS + 1).setValue(nuovaSub);
+    n++;
+  }
+  return n;
+}
+function catAggiorna(da, a) {
+  if (!da || !a) throw new Error('dati mancanti');
+  const C = catRighe(), colpite = C.righe.filter(o => corrisponde(o.r, C.idx, da));
+  if (!colpite.length) throw new Error('Categoria non trovata: ' + da.categoria);
+  const tutta = da.sottocategoria === null || da.sottocategoria === undefined;
+  const nuovaCat = a.categoria !== undefined ? validaNome(a.categoria, 'categoria') : testo(da.categoria);
+  const nuovaSub = !tutta && a.sottocategoria !== undefined ? validaNome(a.sottocategoria, 'sottocategoria') : null;
+  // niente doppioni dopo la rinomina
+  colpite.forEach(o => {
+    const sub = nuovaSub !== null ? nuovaSub : testo(o.r[C.idx.sottocategoria]);
+    const doppia = C.righe.some(x => colpite.indexOf(x) < 0 && corrisponde(x.r, C.idx, { tipo: da.tipo, categoria: nuovaCat, sottocategoria: sub }));
+    if (doppia) throw new Error('Esiste già: ' + nuovaCat + (sub ? ' / ' + sub : ''));
+  });
+  colpite.forEach(o => {
+    C.sh.getRange(o.n, C.idx.categoria + 1).setValue(nuovaCat);
+    if (nuovaSub !== null) C.sh.getRange(o.n, C.idx.sottocategoria + 1).setValue(nuovaSub);
+    if (!tutta && a.consumo !== undefined) C.sh.getRange(o.n, C.idx.consumo + 1).setValue(a.consumo === true || a.consumo === 'TRUE');
+    if (!tutta && a.natura !== undefined && testo(da.tipo) === 'spesa') C.sh.getRange(o.n, C.idx.natura + 1).setValue(a.natura === 'fissa' ? 'fissa' : 'variabile');
+  });
+  const cambiaCat = nuovaCat !== testo(da.categoria), cambiaSub = nuovaSub !== null && nuovaSub !== testo(da.sottocategoria);
+  const n = cambiaCat || cambiaSub ? rinominaMovimenti(da, cambiaCat ? nuovaCat : null, cambiaSub ? nuovaSub : null) : 0;
+  return { ok: true, categorie: leggiTabella(SHEET_CAT), movimenti_aggiornati: n };
+}
+function catElimina(da, sposta) {
+  if (!da) throw new Error('dati mancanti');
+  const C = catRighe(), colpite = C.righe.filter(o => corrisponde(o.r, C.idx, da));
+  if (!colpite.length) throw new Error('Categoria non trovata: ' + da.categoria);
+  const usati = leggiTabella(SHEET_MOV).filter(m => testo(m.tipo) === testo(da.tipo) && testo(m.categoria) === testo(da.categoria) &&
+    (da.sottocategoria === null || da.sottocategoria === undefined || testo(m.sottocategoria) === testo(da.sottocategoria))).length;
+  let n = 0;
+  if (usati) {
+    if (!sposta) throw new Error('In uso da ' + usati + ' movimenti: scegli dove spostarli');
+    const dest = { tipo: da.tipo, categoria: testo(sposta.categoria), sottocategoria: testo(sposta.sottocategoria) };
+    if (!C.righe.some(o => colpite.indexOf(o) < 0 && corrisponde(o.r, C.idx, dest))) throw new Error('Categoria di destinazione non valida');
+    n = rinominaMovimenti(da, dest.categoria, dest.sottocategoria);
+  }
+  colpite.map(o => o.n).sort((x, y) => y - x).forEach(r => C.sh.deleteRow(r));
+  return { ok: true, categorie: leggiTabella(SHEET_CAT), movimenti_aggiornati: n };
 }
 
 /* ---------- Validazione ---------- */

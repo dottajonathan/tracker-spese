@@ -289,3 +289,7 @@ html.locked body{overflow:hidden}
 .ag-fatte>summary{padding:10px 12px;cursor:pointer;list-style:none}
 .ag-fatte>summary::-webkit-details-marker{display:none}
 .ctl.ag .btn.mini{flex:none}
+
+/* card della Home e categorie (v1.14) */
+.hl-row{gap:8px}.hl-ctl{display:flex;align-items:center;gap:6px;flex:none}
+.hl-ctl .icon-btn:disabled{opacity:.35}
