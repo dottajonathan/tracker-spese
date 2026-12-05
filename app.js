@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.14.1';
+const APP_VERSION = '1.14.2';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -543,6 +543,8 @@ function catProtette() {
   const coppie = new Set(), cats = new Set(VITA.escludiCat.concat(['Spesa', 'Reddito', 'Finanziamenti / Debiti', RIMB_CAT[0]]));
   const add = (c, s) => { cats.add(c); coppie.add(c + '|' + (s || '')); };
   RICORRENTI.forEach(r => add(r.categoria, r.sottocategoria));
+  // anche le regole "da dove pago": rinominando, il conto suggerito smetterebbe di funzionare
+  REGOLE.forEach(([c, sub]) => sub === '*' ? cats.add(c) : add(c, sub));
   [['Spesa','Spesa online'], ['Reddito','Stipendio netto'], ['Reddito','Assegno unico'], RIMB_CAT, ['Entrate Straordinarie','Interessi c/deposito'], ['Utenze','Acqua'], ['Finanziamenti / Debiti','']].forEach(([c,s]) => add(c, s));
   return { cat: c => cats.has(c), sub: (c, s) => coppie.has(c + '|' + (s || '')) };
 }
@@ -798,7 +800,7 @@ const UNA_TANTUM = {
   '2026-12': [
     { key:'azione-42', g:1, icon:'work', titolo:'Paghe Quanture: reddito 2026 e versamento a Fon.Te', quando:'entro metà dicembre (azione 42)', dett:'Reddito di lavoro dipendente 2026 previsto e possibilità di un versamento straordinario sulla busta di dicembre' },
     { key:'bollo-sabri', g:1, icon:'directions_car', titolo:'Bollo dell\'auto di Sabri (circa 297 €)', quando:'a dicembre, dal Pocket Scadenze',
-      trova: mk => { const b = movMese(mk).find(m => m.tipo === 'spesa' && m.conto === 'Scadenze' && /bollo/i.test(m.nota || '')); return b ? `${eur(b.importo)} il ${giornoDi(b)}` : null; },
+      trova: mk => { const b = movMese(mk).find(m => m.tipo === 'spesa' && m.conto === 'Scadenze' && (/bollo/i.test(m.nota || '') || m.sottocategoria === 'Bolli')); return b ? `${eur(b.importo)} il ${giornoDi(b)}` : null; },
       prefill:null },
     { key:'cashew', g:16, icon:'sync', titolo:'Fine del doppio inserimento su Cashew', quando:'dal 16/12' },
     { key:'azione-43', g:20, icon:'bolt', titolo:'Conferma della rata luce NeN', quando:'quando arriva (azione 43)', dett:'Comunica l\'importo: si aggiornano l\'intervallo del 22 e la voce ricorrente' },
@@ -1342,6 +1344,7 @@ const REGOLE = [
   ['Regali','*',{conto:'Vacanze e Regali',why:'regali e feste'}],
   ['Vacanze e uscite','*',{conto:'Vacanze e Regali',why:'viaggi, alloggi e uscite in vacanza'}],
   ['Trasporti','Manutenzione auto',{conto:'Manutenzione',why:'tagliando, revisione, gomme'}],
+  ['Trasporti','Bolli',{conto:'Scadenze',why:'il bollo auto si paga da Scadenze'}],
   ['Trasporti','*',{personale:'di Sabri',why:'carburante, pedaggi, parcheggi e multe si pagano dal conto personale di Sabri'}],
   ['Lavoro','Spese trasferta',{personale:'di Jonathan',why:'le trasferte si anticipano dal conto personale (rimborso in busta)'}],
   ['Utenze','Tari',{conto:'Scadenze',why:'la TARI si paga da Scadenze'}],
