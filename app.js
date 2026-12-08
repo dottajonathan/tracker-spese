@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.17.1';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -1411,14 +1411,26 @@ function quotaMensile(conto) {
   const mk = nowStr().slice(0, 7);
   return r2(RICORRENTI.filter(r => r.gruppo === '16' && r.conto_dest === conto && mk >= r.dal && (!r.al || mk <= r.al)).reduce((t, r) => t + r.importo, 0));
 }
+// coda per Pocket: prima gli approvati (in ordine di approvazione), poi i promemoria (in ordine di inserimento).
+// Ogni desiderio conta i soldi già impegnati da quelli prima di lui sullo stesso Pocket (v1.17.1).
+function codaDes(conto) {
+  const xs = (S.desideri || []).filter(d => d.conto === conto).map(d => ({ d, k: statoDes(d).k }));
+  const ord = (a, b) => String(a).localeCompare(String(b));
+  return xs.filter(x => x.k === 'approvato').sort((a, b) => ord(a.d.data_stato || a.d.data, b.d.data_stato || b.d.data))
+    .concat(xs.filter(x => x.k === 'promemoria').sort((a, b) => ord(a.d.data, b.d.data))).map(x => x.d);
+}
 function copertura(d) {
-  const s = saldi()[d.conto], p = +d.prezzo;
-  if (s === undefined) return `Conto "${esc(d.conto)}" non trovato`;
-  if (s >= p) return `Su ${esc(d.conto)} ci sono ${eur(s)}: basta già`;
-  const q = quotaMensile(d.conto), manca = r2(p - s);
-  if (q <= 0) return `Su ${esc(d.conto)} ci sono ${eur(s)}: mancano ${eur(manca)}`;
+  const s0 = saldi()[d.conto];
+  if (s0 === undefined) return `Conto "${esc(d.conto)}" non trovato`;
+  const coda = codaDes(d.conto), i = coda.findIndex(x => x.id === d.id);
+  const prima = i > 0 ? coda.slice(0, i) : [], impegnati = r2(prima.reduce((t, x) => t + +x.prezzo, 0));
+  const s = r2(s0 - impegnati), p = +d.prezzo;
+  const nota = prima.length ? ` (tolti ${eur(impegnati)} per ${prima.length === 1 ? esc(prima[0].nome) : prima.length + ' desideri prima in coda'})` : '';
+  if (s >= p) return `Su ${esc(d.conto)} restano ${eur(s)}${nota}: basta già`;
+  const q = quotaMensile(d.conto), manca = r2(p - Math.max(s, 0) + Math.max(-s, 0));
+  if (q <= 0) return `Su ${esc(d.conto)} restano ${eur(s)}${nota}: mancano ${eur(manca)}`;
   const n = Math.ceil(manca / q), oggi = new Date(), dt = new Date(oggi.getFullYear(), oggi.getMonth() + (oggi.getDate() >= 16 ? 1 : 0) + n - 1, 16);
-  return `Mancano ${eur(manca)}: con i ${eur(q)} al mese del 16 ci arrivi il ${dt.toLocaleDateString('it-IT', { day:'numeric', month:'long', year:'numeric' })}, se dal Pocket non esce altro`;
+  return `Mancano ${eur(manca)}${nota}: con i ${eur(q)} al mese del 16 ci arrivi il ${dt.toLocaleDateString('it-IT', { day:'numeric', month:'long', year:'numeric' })}, se dal Pocket non esce altro`;
 }
 // se l'app vede l'acquisto, segna "comprato" anche nel foglio (una volta sola, in silenzio)
 const desInVolo = new Set();
@@ -1475,7 +1487,7 @@ function vistaDesideri() {
     </div>
     ${sez('Da decidere', gruppo(['decidibile']))}
     ${sez('In attesa dei 7 giorni', gruppo(['attesa']))}
-    ${sez('Approvati', gruppo(['approvato']))}
+    ${sez('Approvati', gruppo(['approvato']).sort((a, b) => String(a.d.data_stato || a.d.data).localeCompare(String(b.d.data_stato || b.d.data))))}
     ${sez('Promemoria', gruppo(['promemoria']))}
     ${!tutti.length ? '<p class="muted" style="text-align:center;margin:28px 0">Nessun desiderio annotato.</p>' : ''}
     ${fatti.length ? `<details class="des-storico"><summary class="sec-h"><h2>Comprati e scartati</h2><span class="muted small">${fatti.length}</span></summary><div class="card list">${fatti.map(x => rigaDes(x.d)).join('')}</div></details>` : ''}`;
