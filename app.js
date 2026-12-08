@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -66,7 +66,7 @@ async function caricaDati() {
   setSync('⏳ sync…');
   try {
     const j = await api('bootstrap');
-    S = { conti:j.conti, categorie:j.categorie, movimenti:j.movimenti, config:j.config, operazioni: Array.isArray(j.operazioni) ? j.operazioni : undefined, backend: String(j.versione || '1.0') };
+    S = { conti:j.conti, categorie:j.categorie, movimenti:j.movimenti, config:j.config, operazioni: Array.isArray(j.operazioni) ? j.operazioni : undefined, desideri: Array.isArray(j.desideri) ? j.desideri : undefined, backend: String(j.versione || '1.0') };
     localStorage.setItem(LS.cache, JSON.stringify({ ...S, ts: Date.now() }));
     await svuotaOutbox();
     await svuotaOpsLocali();
@@ -154,8 +154,8 @@ function render() {
   const v = $('#view');
   if (!getCfg()) { v.innerHTML = vistaSetup(); bindSetup(); $('#fab').classList.add('hidden'); return; }
   $('#fab').classList.remove('hidden');
-  $('#title').textContent = ({ home:'Spiccioli', movimenti:'Movimenti', grafici:'Grafici', mesi:'Confronto mesi' })[tab];
-  v.innerHTML = ({ home:vistaHome, movimenti:vistaMovimenti, grafici:vistaGrafici, mesi:vistaMesi })[tab]();
+  $('#title').textContent = ({ home:'Spiccioli', movimenti:'Movimenti', grafici:'Grafici', mesi:'Confronto mesi', desideri:'Desideri' })[tab];
+  v.innerHTML = ({ home:vistaHome, movimenti:vistaMovimenti, grafici:vistaGrafici, mesi:vistaMesi, desideri:vistaDesideri })[tab]();
   bindVista();
 }
 
@@ -187,7 +187,7 @@ function rigaMov(m) {
     : [m.nota ? (m.sottocategoria || m.categoria) : (m.sottocategoria ? m.categoria : ''), m.conto].filter(Boolean).join(' · ');
   const imp = m.tipo === 'spesa' ? -m.importo : +m.importo;
   const txt = m.tipo === 'trasferimento' ? eur(+m.importo) : (imp > 0 ? '+' : '') + eur(imp);
-  const tv = tagVisibili(m.tag); const tag = tv ? `<span class="pill">${esc(tv)}</span>` : (String(m.tag||'').includes('reint:') ? `<span class="pill">reintegro</span>` : String(m.tag||'').includes('rimb:') ? `<span class="pill">rimborso</span>` : String(m.tag||'').includes('ric:') ? `<span class="pill">ricorrente</span>` : '');
+  const tv = tagVisibili(m.tag); const tag = tv ? `<span class="pill">${esc(tv)}</span>` : (String(m.tag||'').includes('des:') ? `<span class="pill">desiderio</span>` : String(m.tag||'').includes('reint:') ? `<span class="pill">reintegro</span>` : String(m.tag||'').includes('rimb:') ? `<span class="pill">rimborso</span>` : String(m.tag||'').includes('ric:') ? `<span class="pill">ricorrente</span>` : '');
   return `<div class="mov ${m._pending?'pending':''}" data-id="${esc(m.id)}">
     ${bolla(def[0], def[1], 42)}
     <div class="bd"><div class="t1">${esc(t1)}</div><div class="t2">${esc(sub)}${tag}</div></div>
@@ -221,7 +221,7 @@ function vistaHome() {
   const meseNome = new Date().toLocaleDateString('it-IT',{month:'long'});
   const blocchi = {
     ieri: cardIeri, settimana: cardSettimana, online: cardOnline, agenda: cardAgenda, ricorrenti: cardRicorrenti,
-    verifica: cardVerifica, rimborsi: cardRimborsi, anticipi: cardAnticipi,
+    verifica: cardVerifica, rimborsi: cardRimborsi, anticipi: cardAnticipi, desideri: cardDesideri,
     conti: () => `<div class="sec-h"><h2>Conti e Pocket</h2></div>
   <div class="accs">
   ${reali.map(c => { const col = contoColor(c.nome); return `<button class="acc-card" data-conto="${esc(c.nome)}" style="--c:${col}">
@@ -343,8 +343,9 @@ function bindVista() {
     if (m) apriForm(m);
   });
   document.querySelectorAll('[data-conto]').forEach(el => el.onclick = () => apriConto(el.dataset.conto));
+  if (tab === 'desideri') bindDesideri();
   const vt = $('#vedi-tutti'); if (vt) vt.onclick = () => { tab = 'movimenti'; render(); window.scrollTo(0,0); };
-  if (tab === 'home') { bindRicorrenti(); bindAgenda(); bindVerifica(); bindRimborsi(); bindAnticipi(); const wk = $('#week'); if (wk) wk.onclick = apriSettimana; const rp = $('#rp-open'); if (rp) rp.onclick = apriRiepilogo; }
+  if (tab === 'home') { bindRicorrenti(); bindAgenda(); bindVerifica(); bindRimborsi(); bindAnticipi(); const dh = $('#des-home'); if (dh) dh.onclick = () => { tab = 'desideri'; render(); window.scrollTo(0,0); }; const wk = $('#week'); if (wk) wk.onclick = apriSettimana; const rp = $('#rp-open'); if (rp) rp.onclick = apriRiepilogo; }
   const fq = $('#f-q');
   if (fq) {
     fq.oninput = () => { filtro.q = fq.value; const pos = fq.selectionStart; render(); const n=$('#f-q'); n.focus(); n.setSelectionRange(pos,pos); };
@@ -430,7 +431,7 @@ const LS_SKIP = 'ts_skip';
 const getSkip = () => { try { return new Set(JSON.parse(localStorage.getItem(LS_SKIP)) || []); } catch { return new Set(); } };
 const setSkip = st => localStorage.setItem(LS_SKIP, JSON.stringify([...st]));
 const tagsDi = m => String(m.tag||'').split(',').map(t => t.trim()).filter(Boolean);
-const tagVisibili = t => String(t||'').split(',').map(x => x.trim()).filter(x => x && x !== 'allinea' && !x.startsWith('ric:') && !x.startsWith('rimb:') && !x.startsWith('reint:')).join(', ');
+const tagVisibili = t => String(t||'').split(',').map(x => x.trim()).filter(x => x && x !== 'allinea' && !x.startsWith('ric:') && !x.startsWith('rimb:') && !x.startsWith('reint:') && !x.startsWith('des:')).join(', ');
 const ultimoGiorno = (y, m) => new Date(y, m, 0).getDate();
 function scadenza(r, mk) { const [y, m] = mk.split('-').map(Number); return `${mk}-${pad(Math.min(r.g, ultimoGiorno(y, m)))}`; }
 // confermato = c'è il movimento col tag, oppure uno registrato a mano entro ±7 giorni dalla scadenza (non nel mese di calendario:
@@ -519,13 +520,14 @@ const LS_HOME = 'ts_home';
 const BLOCCHI_HOME = [
   ['ieri', 'Riepilogo di ieri'], ['settimana', 'Vita quotidiana · settimana'], ['online', 'Spesa online'],
   ['agenda', 'Da fare nel mese'], ['ricorrenti', 'Da confermare'], ['verifica', 'Verifica saldi'],
-  ['rimborsi', 'Da rimborsare'], ['anticipi', 'Da reintegrare'], ['conti', 'Conti e Pocket'], ['ultimi', 'Ultimi movimenti']
+  ['rimborsi', 'Da rimborsare'], ['anticipi', 'Da reintegrare'], ['desideri', 'Desideri da decidere'], ['conti', 'Conti e Pocket'], ['ultimi', 'Ultimi movimenti']
 ];
 function layoutHome() {
   let c = {}; try { c = JSON.parse(localStorage.getItem(LS_HOME)) || {}; } catch {}
   const ids = BLOCCHI_HOME.map(b => b[0]);
-  // le card nuove di versioni future si aggiungono in fondo, quelle sparite si ignorano
-  const ordine = (Array.isArray(c.ordine) ? c.ordine.filter(id => ids.includes(id)) : []).concat(ids.filter(id => !(c.ordine || []).includes(id)));
+  // le card nuove di versioni future entrano dopo la card che le precede nell'ordine iniziale, quelle sparite si ignorano
+  const ordine = Array.isArray(c.ordine) ? c.ordine.filter(id => ids.includes(id)) : [];
+  ids.forEach((id, i) => { if (ordine.includes(id)) return; const prima = ids.slice(0, i).reverse().find(x => ordine.includes(x)); ordine.splice(prima ? ordine.indexOf(prima) + 1 : 0, 0, id); });
   return { ordine, nascoste: Array.isArray(c.nascoste) ? c.nascoste.filter(id => ids.includes(id)) : [] };
 }
 const salvaLayoutHome = l => { try { localStorage.setItem(LS_HOME, JSON.stringify(l)); } catch {} };
@@ -1380,6 +1382,164 @@ function apriImpostazioni() {
 function possibileDoppione(mov) {
   return tuttiMov().find(m => m.id !== mov.id && m.tipo === mov.tipo && Math.abs(+m.importo - mov.importo) < 0.005 && m.data.slice(0,10) === mov.data.slice(0,10)
     && (mov.tipo === 'trasferimento' ? m.conto === mov.conto && m.conto_dest === mov.conto_dest : m.categoria === mov.categoria && (m.sottocategoria||'') === (mov.sottocategoria||'')));
+}
+
+/* ---------------- desideri (v1.17) ---------------- */
+// Lista dei desideri con la regola dei 7 giorni (report 6.3): sopra la soglia, con soldi comuni, si decide dopo 7 giorni,
+// in due. BBVA non paga mai i desideri (non è tra i conti scelti). Gli acquisti dai conti personali non entrano qui.
+// Dati nel foglio "Desideri" (backend 1.3). L'acquisto è il movimento con il tag des:<id>.
+const sogliaDesideri = () => parNum('soglia_desideri', 300);
+const GIORNI_DES = 7;
+const desOk = () => Array.isArray(S.desideri);
+const contiDesideri = () => contiReali().filter(c => c.tipo === 'pocket' || c.tipo === 'deposito');
+const acquistoDi = d => tuttiMov().find(m => tagsDi(m).includes('des:' + d.id));
+const giornoStr = s => String(s).slice(0, 10);
+const piuGiorni = (s, n) => { const d = parseD(giornoStr(s) + ' 12:00:00'); d.setDate(d.getDate() + n); return nowStr(d).slice(0, 10); };
+const dataBreve = g => parseD(g + ' 12:00:00').toLocaleDateString('it-IT', { day:'numeric', month:'short' });
+function statoDes(d) {
+  const acq = acquistoDi(d);
+  if (acq) return { k:'comprato', acq };
+  if (d.stato === 'comprato' || d.stato === 'scartato') return { k:d.stato };
+  if (d.stato === 'approvato') return { k:'approvato' };
+  const regola = +d.prezzo > sogliaDesideri();
+  if (!regola) return { k:'promemoria' };
+  const dal = piuGiorni(d.data, GIORNI_DES);
+  return nowStr().slice(0, 10) >= dal ? { k:'decidibile', dal } : { k:'attesa', dal };
+}
+// accantonamento mensile del Pocket dagli automatismi del 16 (RICORRENTI), per stimare quando ci si arriva
+function quotaMensile(conto) {
+  const mk = nowStr().slice(0, 7);
+  return r2(RICORRENTI.filter(r => r.gruppo === '16' && r.conto_dest === conto && mk >= r.dal && (!r.al || mk <= r.al)).reduce((t, r) => t + r.importo, 0));
+}
+function copertura(d) {
+  const s = saldi()[d.conto], p = +d.prezzo;
+  if (s === undefined) return `Conto "${esc(d.conto)}" non trovato`;
+  if (s >= p) return `Su ${esc(d.conto)} ci sono ${eur(s)}: basta già`;
+  const q = quotaMensile(d.conto), manca = r2(p - s);
+  if (q <= 0) return `Su ${esc(d.conto)} ci sono ${eur(s)}: mancano ${eur(manca)}`;
+  const n = Math.ceil(manca / q), oggi = new Date(), dt = new Date(oggi.getFullYear(), oggi.getMonth() + (oggi.getDate() >= 16 ? 1 : 0) + n - 1, 16);
+  return `Mancano ${eur(manca)}: con i ${eur(q)} al mese del 16 ci arrivi il ${dt.toLocaleDateString('it-IT', { day:'numeric', month:'long', year:'numeric' })}, se dal Pocket non esce altro`;
+}
+// se l'app vede l'acquisto, segna "comprato" anche nel foglio (una volta sola, in silenzio)
+const desInVolo = new Set();
+function sincronizzaDesideri() {
+  if (!desOk()) return;
+  S.desideri.forEach(d => {
+    const st = statoDes(d);
+    if (st.k === 'comprato' && d.stato !== 'comprato' && !desInVolo.has(d.id)) {
+      desInVolo.add(d.id);
+      api('des_set', { des: { ...d, stato:'comprato', data_stato: st.acq.data } })
+        .then(j => { S.desideri = S.desideri.map(x => x.id === d.id ? j.des : x); persistiCache(); })
+        .catch(() => {}).finally(() => desInVolo.delete(d.id));
+    }
+  });
+}
+async function salvaDes(des, msg) {
+  try {
+    const j = await api('des_set', { des });
+    S.desideri = S.desideri.filter(x => x.id !== des.id).concat(j.des);
+    persistiCache(); chiudi(); toast(msg || 'Salvato ✓'); render(); return true;
+  } catch (e) { toast(e.server ? 'Errore: ' + e.message : 'Serve la connessione per salvare i desideri', 4000); return false; }
+}
+function rigaDes(d) {
+  const st = statoDes(d), col = contoColor(d.conto);
+  let riga = '', az = '';
+  if (st.k === 'attesa') riga = `Regola dei 7 giorni: decidibile dal ${dataBreve(st.dal)}`;
+  if (st.k === 'decidibile') { riga = 'Sono passati 7 giorni: lo volete ancora tutti e due?';
+    az = `<button class="btn mini sec" data-des-no="${esc(d.id)}">No, scarta</button><button class="btn mini" data-des-si="${esc(d.id)}">Sì, approvato</button>`; }
+  if (st.k === 'approvato' || st.k === 'promemoria') { riga = copertura(d);
+    az = `<button class="btn mini sec" data-des-no="${esc(d.id)}">Scarta</button><button class="btn mini" data-des-buy="${esc(d.id)}">Comprato…</button>`; }
+  if (st.k === 'comprato') riga = `Comprato il ${dataBreve(giornoStr(st.acq.data))} per ${eur(+st.acq.importo)}${st.acq.conto !== d.conto ? ' da ' + esc(st.acq.conto) : ''}`;
+  if (st.k === 'scartato') riga = `Scartato il ${dataBreve(giornoStr(d.data_stato || d.data))}`;
+  const pill = { attesa:'in attesa', decidibile:'da decidere', approvato:'approvato', promemoria:'promemoria', comprato:'comprato', scartato:'scartato' }[st.k];
+  return `<div class="des-item" style="--c:${col}">
+    <button class="des-main" data-des-edit="${esc(d.id)}">
+      <span class="des-t">${esc(d.nome)}<span class="pill">${pill}</span></span>
+      <span class="des-p">${eur(+d.prezzo)}</span>
+    </button>
+    <div class="muted small">${esc(d.conto)}${d.nota ? ' · ' + esc(d.nota) : ''}</div>
+    <div class="small des-r">${riga}</div>
+    ${az ? `<div class="des-az">${az}</div>` : ''}
+  </div>`;
+}
+function vistaDesideri() {
+  if (!desOk()) return `<div class="card"><h2>Serve il backend 1.3</h2>
+    <p class="muted">La lista dei desideri si salva nel foglio "Desideri". Copia <b>backend/Code.gs</b> nell'editor Apps Script e fai una nuova distribuzione della stessa applicazione web, poi riapri l'app.</p></div>`;
+  const tutti = S.desideri.map(d => ({ d, st: statoDes(d) }));
+  const gruppo = ks => tutti.filter(x => ks.includes(x.st.k)).sort((a, b) => String(a.d.data).localeCompare(String(b.d.data)));
+  const sez = (titolo, xs, vuoto) => xs.length ? `<div class="sec-h"><h2>${titolo}</h2><span class="muted small">${eur(r2(xs.reduce((t, x) => t + +x.d.prezzo, 0)))}</span></div><div class="card list">${xs.map(x => rigaDes(x.d)).join('')}</div>` : (vuoto || '');
+  const fatti = tutti.filter(x => x.st.k === 'comprato' || x.st.k === 'scartato').sort((a, b) => String(b.d.data_stato || '').localeCompare(String(a.d.data_stato || '')));
+  return `<div class="card" style="padding:14px 16px">
+      <div class="small">Sopra <b>${eur(sogliaDesideri())}</b> con soldi comuni: si annota, si aspettano 7 giorni e si decide in due. BBVA non paga mai i desideri.</div>
+      <button class="btn" id="des-add" style="margin-top:12px">${svgIcon('add', 20)} Aggiungi un desiderio</button>
+    </div>
+    ${sez('Da decidere', gruppo(['decidibile']))}
+    ${sez('In attesa dei 7 giorni', gruppo(['attesa']))}
+    ${sez('Approvati', gruppo(['approvato']))}
+    ${sez('Promemoria', gruppo(['promemoria']))}
+    ${!tutti.length ? '<p class="muted" style="text-align:center;margin:28px 0">Nessun desiderio annotato.</p>' : ''}
+    ${fatti.length ? `<details class="des-storico"><summary class="sec-h"><h2>Comprati e scartati</h2><span class="muted small">${fatti.length}</span></summary><div class="card list">${fatti.map(x => rigaDes(x.d)).join('')}</div></details>` : ''}`;
+}
+function bindDesideri() {
+  sincronizzaDesideri();
+  const trova = id => S.desideri.find(d => d.id === id);
+  const add = $('#des-add'); if (add) add.onclick = () => apriDesiderio(null);
+  document.querySelectorAll('[data-des-edit]').forEach(b => b.onclick = () => apriDesiderio(trova(b.dataset.desEdit)));
+  document.querySelectorAll('[data-des-si]').forEach(b => b.onclick = () => salvaDes({ ...trova(b.dataset.desSi), stato:'approvato', data_stato: nowStr() }, 'Approvato ✓'));
+  document.querySelectorAll('[data-des-no]').forEach(b => b.onclick = () => salvaDes({ ...trova(b.dataset.desNo), stato:'scartato', data_stato: nowStr() }, 'Scartato'));
+  document.querySelectorAll('[data-des-buy]').forEach(b => b.onclick = () => {
+    const d = trova(b.dataset.desBuy);
+    apriForm(null);
+    Object.assign(F, { tipo:'spesa', importoTxt:String(+d.prezzo).replace('.', ','), conto:d.conto, nota:d.nome, tag:'des:' + d.id, contoScelto:true, catScelta:false, step:'categoria' });
+    renderForm();
+  });
+}
+function apriDesiderio(d) {
+  const nuovo = !d, conti = contiDesideri();
+  const x = d ? { ...d } : { id:'des-' + Date.now().toString(36), nome:'', prezzo:'', conto: conti.some(c => c.nome === 'Casa & Respiro') ? 'Casa & Respiro' : (conti[0] || {}).nome || '', data: nowStr(), stato:'attesa', nota:'' };
+  const info = () => {
+    const p = parseImporto($('#ds-prezzo').value);
+    if (!isFinite(p) || p <= 0) return '';
+    return p > sogliaDesideri()
+      ? `Regola dei 7 giorni: decidibile dal ${dataBreve(piuGiorni(x.data, GIORNI_DES))}.`
+      : `Sotto ${eur(sogliaDesideri())}: niente attesa, resta come promemoria.`;
+  };
+  const acq = d && acquistoDi(d);
+  sheet(`<div class="wz-top"><button class="icon-btn" id="ds-x" aria-label="Chiudi">${svgIcon('close', 22)}</button><h2 class="wz-h" style="margin:0">${nuovo ? 'Nuovo desiderio' : 'Desiderio'}</h2><span style="width:40px"></span></div>
+    <label>Cosa</label><input id="ds-nome" autocomplete="off" maxlength="120" value="${esc(x.nome)}" placeholder="es. Divano del soggiorno">
+    <label>Prezzo</label><input id="ds-prezzo" inputmode="decimal" value="${x.prezzo === '' ? '' : String(x.prezzo).replace('.', ',')}" placeholder="es. 650">
+    <label>Pocket che pagherà</label><select id="ds-conto">${conti.map(c => `<option ${c.nome === x.conto ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select>
+    <label>Nota (facoltativa)</label><input id="ds-nota" autocomplete="off" maxlength="300" value="${esc(x.nota || '')}" placeholder="link, misure, negozio…">
+    <p class="muted small" id="ds-info" style="margin:10px 2px 0">${''}</p>
+    ${acq ? `<p class="muted small" style="margin:10px 2px 0">Collegato all'acquisto del ${dataBreve(giornoStr(acq.data))} (${eur(+acq.importo)}).</p>` : ''}
+    <div class="btns">${nuovo ? '' : '<button class="btn danger" id="ds-del">Elimina</button>'}<button class="btn" id="ds-ok">Salva</button></div>`);
+  const upd = () => { $('#ds-info').textContent = info(); };
+  upd(); $('#ds-prezzo').oninput = upd;
+  $('#ds-x').onclick = chiudi;
+  $('#ds-ok').onclick = async () => {
+    const nome = $('#ds-nome').value.trim(), p = parseImporto($('#ds-prezzo').value);
+    if (!nome) return toast('Scrivi cosa desiderate');
+    if (!isFinite(p) || p <= 0) return toast('Prezzo non valido');
+    const b = $('#ds-ok'); b.disabled = true; b.textContent = '…';
+    const ok = await salvaDes({ ...x, nome, prezzo: r2(p), conto: $('#ds-conto').value, nota: $('#ds-nota').value.trim() });
+    if (!ok) { b.disabled = false; b.textContent = 'Salva'; }
+  };
+  const del = $('#ds-del');
+  if (del) del.onclick = async () => {
+    if (del.dataset.conf !== '1') { del.dataset.conf = '1'; del.textContent = 'Tocca ancora per eliminare'; return; }
+    try { await api('des_del', { id: x.id }); S.desideri = S.desideri.filter(y => y.id !== x.id); persistiCache(); chiudi(); toast('Eliminato'); render(); }
+    catch (e) { toast(e.server ? 'Errore: ' + e.message : 'Serve la connessione', 4000); }
+  };
+}
+// card della Home: compare solo quando un desiderio è da decidere
+function cardDesideri() {
+  if (!desOk()) return '';
+  const xs = S.desideri.filter(d => statoDes(d).k === 'decidibile');
+  if (!xs.length) return '';
+  return `<div class="sec-h"><h2>Desideri da decidere</h2></div>
+  <button class="card des-home" id="des-home" style="width:100%;text-align:left;border:0;color:inherit;font:inherit">
+    <div class="small">${xs.length === 1 ? `<b>${esc(xs[0].nome)}</b> (${eur(+xs[0].prezzo)}): sono passati 7 giorni.` : `${xs.length} desideri hanno superato i 7 giorni.`} Lo volete ancora tutti e due?</div>
+  </button>`;
 }
 
 /* ---------------- form movimento a step ---------------- */

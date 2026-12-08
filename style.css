@@ -298,3 +298,14 @@ html.locked body{overflow:hidden}
 .ri-row{gap:10px}.ri-l{display:flex;gap:10px;align-items:center;flex:1;min-width:0}
 .ri-l input{width:20px;height:20px;flex:none;accent-color:var(--accent)}
 .ri-v{width:96px;flex:none;text-align:right;padding:9px 10px}
+/* desideri (v1.17) */
+#tabs .ni{width:min(64px,15vw)}
+.des-item{padding:12px 2px;border-left:0}
+.des-item + .des-item{border-top:1px solid var(--line)}
+.des-main{display:flex;justify-content:space-between;align-items:baseline;gap:10px;width:100%;border:0;background:none;color:var(--text);font:inherit;padding:0;text-align:left}
+.des-t{font-weight:800;min-width:0}
+.des-p{font-weight:800;white-space:nowrap}
+.des-r{margin-top:6px}
+.des-az{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+.des-storico summary{list-style:none;cursor:pointer}
+.des-storico summary::-webkit-details-marker{display:none}

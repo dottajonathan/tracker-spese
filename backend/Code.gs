@@ -1,6 +1,6 @@
 /**
  * Tracker spese - backend Apps Script
- * Versione 1.2 (schema_version 1)
+ * Versione 1.3 (schema_version 1)
  *
  * Tutte le chiamate arrivano in POST con Content-Type text/plain
  * (evita il preflight CORS, che Apps Script non gestisce).
@@ -20,11 +20,14 @@
  *   cat_del {da, sposta?}         -> {ok, categorie, movimenti_aggiornati}
  *                                    (1.2: elimina; se ci sono movimenti serve sposta = {categoria, sottocategoria})
  *   In da, sottocategoria null = tutta la categoria (tutte le sue sottocategorie).
+ *   des_set {des}                 -> {ok, des}          (1.3: desiderio, inserisce o aggiorna per id)
+ *   des_del {id}                  -> {ok, id}           (1.3: elimina un desiderio)
  *
- * Il foglio "Operazioni" (registro delle operazioni del mese) si crea da solo al primo bootstrap.
+ * I fogli "Operazioni" (registro delle operazioni del mese) e "Desideri" (1.3, lista dei desideri
+ * con la regola dei 7 giorni) si creano da soli al primo bootstrap.
  */
 
-const VERSIONE = '1.2';
+const VERSIONE = '1.3';
 const SHEET_MOV = 'Movimenti';
 const SHEET_CONTI = 'Conti';
 const SHEET_CAT = 'Categorie';
@@ -34,6 +37,9 @@ const COLONNE = ['id', 'data', 'tipo', 'importo', 'conto', 'conto_dest',
 const SHEET_OPS = 'Operazioni';
 const COLONNE_OPS = ['id', 'mese', 'titolo', 'stato', 'data', 'origine', 'nota'];
 const STATI_OPS = ['fatto', 'saltato'];
+const SHEET_DES = 'Desideri';
+const COLONNE_DES = ['id', 'nome', 'prezzo', 'conto', 'data', 'stato', 'data_stato', 'nota'];
+const STATI_DES = ['attesa', 'approvato', 'scartato', 'comprato'];
 const TIPI = ['spesa', 'entrata', 'trasferimento', 'rettifica'];
 const TZ = 'Europe/Rome';
 
@@ -73,6 +79,8 @@ function doPost(e) {
       case 'cat_add':    return conLock(() => catAggiungi(req.riga));
       case 'cat_update': return conLock(() => catAggiorna(req.da, req.a));
       case 'cat_del':    return conLock(() => catElimina(req.da, req.sposta));
+      case 'des_set':    return conLock(() => desSalva(req.des));
+      case 'des_del':    return conLock(() => desElimina(req.id));
       default:          return risposta({ ok: false, errore: 'Azione sconosciuta: ' + req.action });
     }
   } catch (err) {
@@ -95,7 +103,8 @@ function bootstrap() {
     categorie: leggiTabella(SHEET_CAT),
     config: leggiTabella(SHEET_CFG),
     movimenti: leggiTabella(SHEET_MOV).map(normalizzaLetto),
-    operazioni: leggiTabellaSh(foglioOps()).map(normalizzaOp)
+    operazioni: leggiTabellaSh(foglioOps()).map(normalizzaOp),
+    desideri: leggiTabellaSh(foglioDes()).map(normalizzaDes)
   };
 }
 
@@ -315,6 +324,62 @@ function valida(m) {
     nota: String(m.nota || '').slice(0, 500),
     tag: String(m.tag || '').slice(0, 200)
   };
+}
+
+/* ---------- Desideri (1.3) ---------- */
+
+function foglioDes() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_DES);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_DES);
+    sh.getRange(1, 1, 1, COLONNE_DES.length).setValues([COLONNE_DES]).setFontWeight('bold');
+    sh.getRange('A:H').setNumberFormat('@');   // tutto testo, prezzo compreso (con il punto decimale)
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function desSalva(d) {
+  if (!d || !/^des-[a-z0-9]+$/.test(String(d.id || ''))) throw new Error('id desiderio non valido');
+  const nome = String(d.nome || '').trim();
+  if (!nome) throw new Error('nome mancante');
+  const prezzo = Number(d.prezzo);
+  if (!isFinite(prezzo) || prezzo <= 0) throw new Error('prezzo non valido');
+  const stato = String(d.stato || 'attesa');
+  if (STATI_DES.indexOf(stato) < 0) throw new Error('stato non valido: ' + stato);
+  const ora = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+  const isData = x => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(x || ''));
+  const des = {
+    id: String(d.id),
+    nome: nome.slice(0, 120),
+    prezzo: String(Math.round(prezzo * 100) / 100),
+    conto: String(d.conto || '').slice(0, 60),
+    data: isData(d.data) ? String(d.data) : ora,
+    stato: stato,
+    data_stato: isData(d.data_stato) ? String(d.data_stato) : ora,
+    nota: String(d.nota || '').slice(0, 300)
+  };
+  const sh = foglioDes();
+  const riga = COLONNE_DES.map(c => des[c]);
+  const r = trovaRiga(sh, des.id);
+  if (r > 0) sh.getRange(r, 1, 1, COLONNE_DES.length).setNumberFormat('@').setValues([riga]);
+  else { sh.appendRow(riga); sh.getRange(sh.getLastRow(), 1, 1, COLONNE_DES.length).setNumberFormat('@').setValues([riga]); }
+  return { ok: true, des: normalizzaDes(des) };
+}
+
+function desElimina(id) {
+  if (!id) throw new Error('id mancante');
+  const sh = foglioDes();
+  const r = trovaRiga(sh, id);
+  if (r > 0) sh.deleteRow(r);
+  return { ok: true, id: id };
+}
+
+function normalizzaDes(d) {
+  ['data', 'data_stato'].forEach(k => { if (d[k] instanceof Date) d[k] = Utilities.formatDate(d[k], TZ, 'yyyy-MM-dd HH:mm:ss'); });
+  d.id = String(d.id); d.prezzo = Number(String(d.prezzo).replace(',', '.'));
+  return d;
 }
 
 /* ---------- Utility ---------- */
