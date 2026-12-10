@@ -309,3 +309,30 @@ html.locked body{overflow:hidden}
 .des-az{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 .des-storico summary{list-style:none;cursor:pointer}
 .des-storico summary::-webkit-details-marker{display:none}
+/* Home nuova in prova (v1.18) */
+.hn-chip{align-items:flex-start;text-align:left;border:0;font:inherit;color:inherit;cursor:default}
+button.hn-chip{cursor:pointer}button.hn-chip:active{transform:scale(.98)}
+.hn-sub{font-size:11.5px;opacity:.9;margin-top:1px}
+.card.df{padding:0;overflow:hidden;margin-bottom:10px}
+.df-sum{display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer;list-style:none}
+.df-sum::-webkit-details-marker{display:none}
+.df-sum .bd{flex:1;min-width:0;display:flex;flex-direction:column}
+.df-sum .t1{font-weight:800}.df-sum .t2{font-size:12.5px;color:var(--muted)}
+.df-n{min-width:24px;height:24px;border-radius:12px;padding:0 7px;background:var(--accent);color:var(--on-accent);font-size:12.5px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
+.df-chev{color:var(--muted);transition:transform .2s;display:flex}
+.df[open] .df-chev{transform:rotate(90deg)}
+.df-body{padding:0 6px 8px;border-top:1px solid var(--line)}
+.df-body .card.list{padding:2px 2px}
+.df-body .sec-h{margin:8px 4px 0;justify-content:flex-end}
+.df-body .sec-h h2{display:none}
+.df-body .sec-h:not(:has(button)){display:none}
+.df-body .card{box-shadow:none;background:var(--surface-2);margin:8px 0 0;border-radius:var(--r-md)}
+.df-body>p{margin:6px 6px 0!important}
+.card.bud{padding:6px 16px}
+.bud-r{display:block;width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:12px 0}
+.bud-r + .bud-r{border-top:1px solid var(--line)}
+button.bud-r{cursor:pointer}
+.hn-accs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.hn-accs .acc-card{width:auto}
+#tabs .ni{position:relative}
+#tabs .ni.tab-dot::after{content:"";position:absolute;top:3px;right:calc(50% - 18px);width:9px;height:9px;border-radius:50%;background:var(--neg);box-shadow:0 0 0 2px var(--surface)}
