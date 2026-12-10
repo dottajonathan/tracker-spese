@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.17.1';
+const APP_VERSION = '1.18.0';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -154,8 +154,11 @@ function render() {
   const v = $('#view');
   if (!getCfg()) { v.innerHTML = vistaSetup(); bindSetup(); $('#fab').classList.add('hidden'); return; }
   $('#fab').classList.remove('hidden');
-  $('#title').textContent = ({ home:'Spiccioli', movimenti:'Movimenti', grafici:'Grafici', mesi:'Confronto mesi', desideri:'Desideri' })[tab];
-  v.innerHTML = ({ home:vistaHome, movimenti:vistaMovimenti, grafici:vistaGrafici, mesi:vistaMesi, desideri:vistaDesideri })[tab]();
+  const nuova = homeNuova();   // v1.18: Home nuova (in prova) o classica, scelta in Impostazioni
+  $('#title').textContent = ({ home:'Spiccioli', movimenti:'Movimenti', grafici:'Grafici', mesi: nuova ? 'Conti' : 'Confronto mesi', desideri:'Desideri' })[tab];
+  const movNuova = () => (!filtro.q && !filtro.conto && !filtro.mese && rimborsiAperti().length ? `<div style="margin:-12px 0 16px">${cardRimborsi()}</div>` : '') + vistaMovimenti();
+  v.innerHTML = ({ home: nuova ? vistaHomeNuova : vistaHome, movimenti: nuova ? movNuova : vistaMovimenti, grafici:vistaGrafici, mesi: nuova ? vistaConti : vistaMesi, desideri:vistaDesideri })[tab]();
+  aggiornaTabs();
   bindVista();
 }
 
@@ -244,6 +247,107 @@ function vistaHome() {
   </section>
   ${L.ordine.filter(id => !L.nascoste.includes(id)).map(id => blocchi[id]()).join('\n')}
   <p class="muted small" style="text-align:center;margin:18px 0 4px">Spiccioli v${APP_VERSION}</p>`;
+}
+
+/* ---------------- Home nuova (v1.18, in prova) ---------------- */
+// Home riorganizzata: totale con spese del periodo da stipendio e riepilogo di ieri, una sola lista "Da fare", budget unito.
+// Conti e Pocket passano nella scheda Conti (ex Mesi), i rimborsi in cima a Movimenti, i desideri restano nella loro scheda;
+// un pallino sulla scheda segnala rimborsi aperti e desideri da decidere. Le card riusate sono quelle di sempre, senza modifiche.
+// L'interruttore in Impostazioni riporta alla Home classica (vistaHome, invariata). La scelta resta sul telefono.
+const LS_HOMEV = 'ts_home_v';
+const homeNuova = () => { try { return localStorage.getItem(LS_HOMEV) !== 'classica'; } catch { return true; } };
+const nelTotale = c => c.nel_totale === true || c.nel_totale === 'TRUE';
+const dfStato = {};   // sezioni del "Da fare" aperte o chiuse a mano: valgono finché l'app resta aperta
+function heroNuovo() {
+  const s = saldi(), tot = r2(contiReali().filter(nelTotale).reduce((a,c) => a + s[c.nome], 0));
+  let R = null; try { R = riepilogo(); } catch (e) {}
+  let chips = '';
+  if (R) {
+    const per = r2(R.cur.f + R.cur.v), prec = r2(R.prev.f + R.prev.v), n = R.movIeri.length;
+    const conf = R.P && prec > 0 ? (Math.abs(pct(per, prec)) < 1 ? 'come il periodo prima' : `${segnoPct(pct(per, prec))} sul periodo prima`) : 'nessun confronto';
+    const gg = parseD(R.ieri + ' 12:00:00').toLocaleDateString('it-IT', { weekday:'long', day:'numeric' });
+    chips = `<div class="hero-row">
+      <div class="hero-chip hn-chip"><div><div class="hc-lab">Spese dal ${esc(ggMese(R.S))} a ieri</div><div class="hc-val">${eur(per)}</div><div class="hn-sub">${conf}</div></div></div>
+      <button class="hero-chip hn-chip" id="rp-open"><div><div class="hc-lab">Ieri, ${esc(gg)} ›</div><div class="hc-val">${eur(R.spesi)}</div>
+        <div class="hn-sub">${n} moviment${n === 1 ? 'o' : 'i'}${R.avvisi.length ? ` · ${R.avvisi.length} avvis${R.avvisi.length === 1 ? 'o' : 'i'}` : ''}</div></div></button>
+    </div>`;
+  }
+  return `<section class="hero"><div class="hero-lab">Totale disponibile</div><div class="hero-tot">${eur(tot)}</div>${chips}</section>`;
+}
+function sezDaFare(id, ic, col, titolo, sotto, n, corpo, aperta) {
+  const open = id in dfStato ? dfStato[id] : aperta;
+  return `<details class="card df" data-df="${id}" ${open ? 'open' : ''}><summary class="df-sum">${bolla(ic, col, 38)}
+    <span class="bd"><span class="t1">${esc(titolo)}</span><span class="t2">${esc(sotto)}</span></span>
+    ${n ? `<span class="df-n">${n}</span>` : ''}<span class="df-chev">${svgIcon('chevron_right', 20)}</span></summary>
+    <div class="df-body">${corpo}</div></details>`;
+}
+function listaDaFare() {
+  const oggi = nowStr().slice(0,10), mk = oggi.slice(0,7), gg = +oggi.slice(8,10), out = []; let tot = 0;
+  const voci = vociRicorrenti();
+  if (voci.length) {
+    const sc = voci.filter(v => v.stato === 'scaduta').length, arr = voci.length - sc; tot += voci.length;
+    out.push(sezDaFare('ricorrenti', 'sync', '#3F51B5', 'Addebiti da confermare',
+      [sc ? `${sc} scadut${sc === 1 ? 'o' : 'i'}` : '', arr ? `${arr} in arrivo` : ''].filter(Boolean).join(' · '), voci.length, cardRicorrenti(), sc > 0));
+  }
+  if (mk >= AGENDA_DAL) {
+    const va = vociAgenda(mk), ora = va.filter(o => !o.fatta && o.g <= gg + 3).length, fatte = va.filter(o => o.fatta).length;
+    const meseNome = new Date().toLocaleDateString('it-IT', { month:'long' }); tot += ora;
+    out.push(sezDaFare('agenda', 'edit_calendar', '#B7791F', `Agenda di ${meseNome}`,
+      `${ora ? `${ora} da fare ora` : 'niente da fare ora'} · ${fatte}/${va.length} fatte`, ora, cardAgenda(), ora > 0));
+  }
+  const vf = cardVerifica();
+  if (vf) { const n = (vf.match(/data-vf=/g) || []).length; tot += n;
+    out.push(sezDaFare('verifica', 'check', '#2BA88A', 'Verifica dei saldi', `${n} cont${n === 1 ? 'o' : 'i'} da controllare con la banca`, n, vf, true)); }
+  const ap = anticipiAperti();
+  if (ap.length) { const t = r2(ap.reduce((a,m) => a + m.residuo, 0)); tot += ap.length;
+    out.push(sezDaFare('anticipi', 'redeem', '#E2574C', 'Da reintegrare', `${ap.length} spes${ap.length === 1 ? 'a' : 'e'} · ${eur(t)} · di regola il 22/12`, ap.length, cardAnticipi(), oggi.slice(5,10) >= REINTEGRO.mmdd)); }
+  return `<div class="sec-h"><h2>Da fare</h2><span class="muted small">${tot ? `${tot} cos${tot === 1 ? 'a' : 'e'}` : 'tutto in ordine'}</span></div>${out.join('')}`;
+}
+function cardBudget() {
+  const w = settimana(), o = meseOnline();
+  const colore = (resto, p, soglia) => resto < 0 ? 'var(--neg)' : p > soglia ? 'var(--warn)' : 'var(--pos)';
+  const pw = w.budget > 0 ? Math.min(100, w.speso / w.budget * 100) : 100, po = Math.min(100, o.speso / ONLINE.budget * 100);
+  const cw = colore(w.resto, pw, 80), co = colore(o.resto, po, 85);
+  const fine = new Date(o.fin); fine.setDate(fine.getDate() - 1);
+  const f = d => d.toLocaleDateString('it-IT', { day:'numeric', month:'short' });
+  const riga = (tit, sub, speso, budget, p, col, resto, nota) => `<div class="row"><span><b>${tit}</b> <span class="muted small">· ${sub}</span></span><span class="amt">${eur(speso)} <span class="muted small">di ${eur(budget)}</span></span></div>
+    <div class="barwrap big" style="margin-top:8px"><div class="bar" style="width:${p.toFixed(1)}%;background:${col}"></div></div>
+    <div class="small" style="margin-top:6px;color:${col};font-weight:700">${resto >= 0 ? 'restano' : 'sforati'} ${eur(Math.abs(resto))}${nota ? `<span class="muted" style="font-weight:600"> · ${nota}</span>` : ''}</div>`;
+  return `<div class="sec-h"><h2>Budget</h2></div>
+  <div class="card bud">
+    <button class="bud-r" id="week">${riga('Vita quotidiana', 'settimana', w.speso, w.budget, pw, cw, w.resto, w.recupero ? `ridotto di ${eur(w.recupero)} per recuperare` : '')}</button>
+    <div class="bud-r">${riga('Spesa online', `fino al ${f(fine)}`, o.speso, ONLINE.budget, po, co, o.resto, `${o.ordini.length} ordin${o.ordini.length === 1 ? 'e' : 'i'}`)}</div>
+  </div>`;
+}
+function vistaHomeNuova() {
+  return `${heroNuovo()}${listaDaFare()}${cardBudget()}
+  <p class="muted small" style="text-align:center;margin:18px 0 4px">Spiccioli v${APP_VERSION} · Home nuova in prova</p>`;
+}
+// scheda Conti (ex Mesi) con la Home nuova: saldi di conti e Pocket sopra la tabella dei saldi a fine mese
+function vistaConti() {
+  const s = saldi(), reali = contiReali(), tot = r2(reali.filter(nelTotale).reduce((a,c) => a + s[c.nome], 0));
+  const carta = c => { const col = contoColor(c.nome); return `<button class="acc-card hn-acc" data-conto="${esc(c.nome)}" style="--c:${col}">
+      <span class="acc-name">${esc(c.nome)}</span><span class="acc-bal ${s[c.nome] < 0 ? 'neg' : ''}">${eur(s[c.nome])}</span>
+      <span class="acc-sub">${esc(c.tipo)}${c.banca ? ' · ' + esc(c.banca) : ''}</span></button>`; };
+  const conti = reali.filter(c => c.tipo !== 'pocket'), pocket = reali.filter(c => c.tipo === 'pocket');
+  return `<div class="card"><div class="muted small">Totale disponibile</div><div class="hero-tot" style="margin:2px 0 4px">${eur(tot)}</div>
+    <div class="muted small">Tocca un conto per vederne i movimenti o allineare il saldo</div></div>
+  ${conti.length ? `<div class="sec-h"><h2>Conti</h2></div><div class="hn-accs">${conti.map(carta).join('')}</div>` : ''}
+  ${pocket.length ? `<div class="sec-h"><h2>Pocket</h2><span class="muted small">${eur(r2(pocket.reduce((a,c) => a + s[c.nome], 0)))}</span></div><div class="hn-accs">${pocket.map(carta).join('')}</div>` : ''}
+  <div style="height:12px"></div>
+  ${vistaMesi()}`;
+}
+// etichetta della scheda Mesi/Conti e pallini su Movimenti (rimborsi aperti) e Desideri (da decidere)
+function aggiornaTabs() {
+  const nuova = !!getCfg() && homeNuova();
+  const bm = $('#tabs [data-tab="mesi"]');
+  if (bm) { const ni = bm.querySelector('.ni'), ic = nuova ? 'account_balance_wallet' : 'calendar_month';
+    if (ni && ni.dataset.i !== ic) { ni.dataset.i = ic; ni.innerHTML = svgIcon(ic, 24); }
+    if (bm.lastChild && bm.lastChild.nodeType === 3) bm.lastChild.textContent = nuova ? 'Conti' : 'Mesi'; }
+  const dot = (t, on) => { const n = $(`#tabs [data-tab="${t}"] .ni`); if (n) n.classList.toggle('tab-dot', !!on); };
+  let rb = false, ds = false;
+  if (nuova) { try { rb = rimborsiAperti().length > 0; } catch (e) {} try { ds = desOk() && S.desideri.some(d => statoDes(d).k === 'decidibile'); } catch (e) {} }
+  dot('movimenti', rb); dot('desideri', ds);
 }
 
 function vistaMovimenti() {
@@ -345,6 +449,8 @@ function bindVista() {
   document.querySelectorAll('[data-conto]').forEach(el => el.onclick = () => apriConto(el.dataset.conto));
   if (tab === 'desideri') bindDesideri();
   const vt = $('#vedi-tutti'); if (vt) vt.onclick = () => { tab = 'movimenti'; render(); window.scrollTo(0,0); };
+  if (tab === 'movimenti') bindRimborsi();
+  document.querySelectorAll('details.df').forEach(d => d.ontoggle = () => { dfStato[d.dataset.df] = d.open; });
   if (tab === 'home') { bindRicorrenti(); bindAgenda(); bindVerifica(); bindRimborsi(); bindAnticipi(); const dh = $('#des-home'); if (dh) dh.onclick = () => { tab = 'desideri'; render(); window.scrollTo(0,0); }; const wk = $('#week'); if (wk) wk.onclick = apriSettimana; const rp = $('#rp-open'); if (rp) rp.onclick = apriRiepilogo; }
   const fq = $('#f-q');
   if (fq) {
@@ -1334,7 +1440,9 @@ function apriImpostazioni() {
     <p class="muted small" style="margin:8px 2px 0">Automatico segue il tema chiaro/scuro del telefono.</p>
     <div class="set-sec">Personalizza</div>
     <div class="card list">
-      <button class="set-row" id="set-home" style="border-top:0"><span>Card della Home<br><span class="muted small">Ordine e card nascoste</span></span>${svgIcon('chevron_right',20)}</button>
+      <div class="set-row" style="border-top:0"><span>Home nuova (in prova)<br><span class="muted small">Spenta, torna la Home classica con tutte le card</span></span>
+        <label class="toggle"><input type="checkbox" id="set-homev" ${homeNuova() ? 'checked' : ''}><span></span></label></div>
+      <button class="set-row" id="set-home"><span>Card della Home<br><span class="muted small">Ordine e card nascoste${homeNuova() ? ' · solo Home classica' : ''}</span></span>${svgIcon('chevron_right',20)}</button>
       <button class="set-row" id="set-cat"><span>Categorie<br><span class="muted small">Crea, rinomina, elimina</span></span>${svgIcon('chevron_right',20)}</button>
     </div>
     <div class="set-sec">App</div>
@@ -1358,6 +1466,8 @@ function apriImpostazioni() {
     try { el.textContent = navigator.storage && await navigator.storage.persisted() ? 'sì' : 'no'; } catch { el.textContent = 'n/d'; } })();
   $('#set-sync').onclick = () => { chiudi(); caricaDati(); toast('Aggiornamento…'); };
   $('#set-home').onclick = apriLayoutHome;
+  $('#set-homev').onchange = e => { try { localStorage.setItem(LS_HOMEV, e.target.checked ? 'nuova' : 'classica'); } catch {}
+    render(); toast(e.target.checked ? 'Home nuova attiva' : 'Home classica attiva'); };
   $('#set-cat').onclick = apriCategorie;
   $('#set-lock').onchange = async e => {
     const cb = e.target;
