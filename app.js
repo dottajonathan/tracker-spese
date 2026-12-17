@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.18.1';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -782,6 +782,8 @@ const bonificoMps = () => parNum('bonifico_mps', 400);           // decisione 42
 const auuAtteso = () => parNum('assegno_unico_atteso', 264.75); // Assegno Unico dal 17/11/2026
 const COLPO_DIC = { 2026: 2000 };  // colpo di dicembre: 2026 decisione 21/43, dal 2027 regola base 2.300 €
 const BBVA_13A = { 2026: 500 };    // dalla 13ª a BBVA (solo 2026, decisione 21)
+const BBVA_MESE_DAL = '2027-01';   // versamento su BBVA deciso mese per mese, senza automatismo (decisione 46, 17/12/2026)
+const bbvaRif = () => parNum('bbva_riferimento', 208);          // cifra di riferimento della riga BBVA (5.3)
 const colpoGiu = () => parNum('colpo_giugno', 4500);             // giugno: 2.500 € dalla 14ª + 2.000 € dal 730 (4.1, decisione 22)
 // Agos si chiude a 05/2028 e il mutuo MPS a 05/2030 (sezione 3, con lo svuotamento da luglio 2027)
 const prestitoDi = (y, mm) => y * 100 + mm < 202806 ? 'Agos' : y * 100 + mm < 203006 ? 'mutuo MPS' : null;
@@ -855,6 +857,14 @@ function vociAgenda(mk) {
         azione:{ label:'Registra', prefill:{ tipo:'spesa', importoTxt:'70', conto:'MPS', categoria:'Utenze', sottocategoria:'Acqua', nota:'Acqua', catScelta:true, contoScelto:true } } });
   }
   v({ key:'spostamenti-16', g:16, icon:'savings', titolo:'Spostamenti automatici del 16', quando:'il 16, conferma la card "Da confermare"', auto: g16ok ? 'confermati' : null });
+  // BBVA: nessun automatismo, Jonathan decide quanto versare ogni mese (decisione 46). Si riconosce da un trasferimento verso Esterno con "BBVA" nella nota
+  if (mk >= BBVA_MESE_DAL) {
+    const vb = movMese(mk).filter(m => m.tipo === 'trasferimento' && m.conto_dest === 'Esterno' && /bbva/i.test(m.nota || '') && giornoDi(m) >= 16);
+    v({ key:'bbva-mese', g:16, icon:'shield', titolo:'BBVA: quanto versi questo mese?', quando:`dal 16 · riferimento ${eur(bbvaRif())}`,
+        dett:'Se non versi niente, spunta a mano: la cifra resta sul cointestato e finisce nell\'avanzo',
+        auto: vb.length ? `${eur(r2(vb.reduce((t, m) => t + m.importo, 0)))} il ${giornoDi(vb[0])}` : null,
+        azione:{ label:'Registra', prefill:{ tipo:'trasferimento', importoTxt:'', conto:'Revolut Cointestato', conto_dest:'Esterno', nota:'Versamento su BBVA (fondo emergenza)' } } });
+  }
   // avanzo del ciclo
   const avMov = movMese(mk).find(m => tagsDi(m).includes(`ric:avanzo:${mk}`))
     || trasf(mk, 'Revolut Cointestato', 'Casa & Respiro', 16).find(m => giornoDi(m) <= 17 && Math.abs(m.importo - 200) > 0.005);
