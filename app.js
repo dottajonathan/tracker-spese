@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.18.1';
+const APP_VERSION = '1.18.2';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -501,8 +501,8 @@ const RICORRENTI = [
   { id:'tim',       g:6,  tipo:'spesa', importo:50.99,  conto:'MPS', categoria:'Utenze', sottocategoria:'Internet', nota:'TIM', dal:'2026-12' },
   { id:'nen-gas',   g:10, tipo:'spesa', importo:196.94, conto:'MPS', categoria:'Utenze', sottocategoria:'Gas', nota:'NeN', dal:'2026-12' },
   { id:'nen-luce',  g:10, tipo:'spesa', importo:87.03,  conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2026-12', al:'2026-12' },
-  // nuova rata luce NeN da gennaio 2027: comunicata tra 131 e 144 € (24/11/2026), conferma a dicembre. Importo prudente: correggere alla conferma
-  { id:'nen-luce-2027', g:10, tipo:'spesa', importo:144, conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2027-01' },
+  // nuova rata luce NeN da gennaio 2027: confermata a 143,03 € il 20/12/2026 (azione 43), fissa per 12 mesi
+  { id:'nen-luce-2027', g:10, tipo:'spesa', importo:143.03, conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2027-01' },
   { id:'very',      g:10, tipo:'spesa', importo:5.99,   conto:'MPS', categoria:'Utenze', sottocategoria:'Mobile', nota:'Very Mobile', dal:'2026-12' },
   { id:'agos',      g:16, tipo:'spesa', importo:271.22, conto:'MPS', categoria:'Finanziamenti / Debiti', sottocategoria:'', nota:'Agos', dal:'2026-12' },
   { id:'allianz-casa', g:23, tipo:'spesa', importo:38.85, conto:'MPS', categoria:'Polizze', sottocategoria:'', nota:'Allianz Casa e Patrimonio', dal:'2026-12' },
@@ -530,8 +530,8 @@ Object.defineProperty(VITA, 'budget', { get: () => parNum('budget_vita_settimana
 Object.defineProperty(ONLINE, 'budget', { get: () => parNum('budget_spesa_online', 300) });  // report 6.2
 const isOrdineOnline = m => m.tipo === 'spesa' && m.categoria === 'Spesa' && (m.sottocategoria === 'Spesa online' || /esselunga\s*online/i.test(m.nota || ''));
 // intervallo del controllo del 22 su MPS (decisione 38, aggiornata il 26/11/2026: Iliad 7,99 → TIM 4,99)
-// report 5.2 (05/12/2026): con luce NeN 144 €; se la rata confermata è 131 € diventa [1751, 1801] (azione 43)
-const intervallo22 = mk => mk < '2026-12' ? [1664, 1714] : [parNum('controllo22_min', 1764), parNum('controllo22_max', 1814)];
+// report 5.2 (20/12/2026): con luce NeN confermata a 143,03 € (azione 43); valori letti dal foglio Config
+const intervallo22 = mk => mk < '2026-12' ? [1664, 1714] : [parNum('controllo22_min', 1763), parNum('controllo22_max', 1813)];
 
 const LS_SKIP = 'ts_skip';
 const getSkip = () => { try { return new Set(JSON.parse(localStorage.getItem(LS_SKIP)) || []); } catch { return new Set(); } };
