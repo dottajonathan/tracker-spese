@@ -1,7 +1,7 @@
 /* Tracker spese - PWA v1.2 */
 'use strict';
 
-const APP_VERSION = '1.18.2';
+const APP_VERSION = '1.18.3';
 const LS = { cfg: 'ts_cfg', cache: 'ts_cache', outbox: 'ts_outbox' };
 const TAG_PRESET = ['straordinaria', 'da rimborsare', 'da reintegrare'];
 const DEFAULT_CONTO = 'Revolut Cointestato';
@@ -499,10 +499,13 @@ const RICORRENTI = [
   { id:'allianz-salute', g:4, tipo:'spesa', importo:23.82, conto:'MPS', categoria:'Polizze', sottocategoria:'', nota:'Allianz ULTRA Salute', dal:'2026-12' },
   { id:'msf',       g:4,  tipo:'spesa', importo:10,     conto:'MPS', categoria:'Beneficenza', sottocategoria:'', nota:'MSF', dal:'2026-12' },
   { id:'tim',       g:6,  tipo:'spesa', importo:50.99,  conto:'MPS', categoria:'Utenze', sottocategoria:'Internet', nota:'TIM', dal:'2026-12' },
-  { id:'nen-gas',   g:10, tipo:'spesa', importo:196.94, conto:'MPS', categoria:'Utenze', sottocategoria:'Gas', nota:'NeN', dal:'2026-12' },
+  { id:'nen-gas',   g:10, tipo:'spesa', importo:196.94, conto:'MPS', categoria:'Utenze', sottocategoria:'Gas', nota:'NeN', dal:'2026-12', al:'2026-12' },
   { id:'nen-luce',  g:10, tipo:'spesa', importo:87.03,  conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2026-12', al:'2026-12' },
-  // nuova rata luce NeN da gennaio 2027: confermata a 143,03 € il 20/12/2026 (azione 43), fissa per 12 mesi
-  { id:'nen-luce-2027', g:10, tipo:'spesa', importo:143.03, conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2027-01' },
+  // NeN da gennaio 2027 (mail del 22/12/2026): fattura dal primo giorno lavorativo dopo il 10, addebito più avanti.
+  // Giorno PROVVISORIO 20 (fattura + circa 9 giorni, come a novembre e dicembre 2026): correggere al primo addebito
+  { id:'nen-gas-2027', g:20, tipo:'spesa', importo:196.95, conto:'MPS', categoria:'Utenze', sottocategoria:'Gas', nota:'NeN', dal:'2027-01' },
+  // rata luce NeN da gennaio 2027: confermata a 143,03 € il 20/12/2026 (azione 43), fissa per 12 mesi
+  { id:'nen-luce-2027', g:20, tipo:'spesa', importo:143.03, conto:'MPS', categoria:'Utenze', sottocategoria:'Luce', nota:'NeN', dal:'2027-01' },
   { id:'very',      g:10, tipo:'spesa', importo:5.99,   conto:'MPS', categoria:'Utenze', sottocategoria:'Mobile', nota:'Very Mobile', dal:'2026-12' },
   { id:'agos',      g:16, tipo:'spesa', importo:271.22, conto:'MPS', categoria:'Finanziamenti / Debiti', sottocategoria:'', nota:'Agos', dal:'2026-12' },
   { id:'allianz-casa', g:23, tipo:'spesa', importo:38.85, conto:'MPS', categoria:'Polizze', sottocategoria:'', nota:'Allianz Casa e Patrimonio', dal:'2026-12' },
